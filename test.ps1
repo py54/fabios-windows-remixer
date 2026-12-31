@@ -21,10 +21,11 @@ function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Slee
 # GitHub's own window sometimes lies over the Dock, and then the Dock rightly slides away.
 [W]::MoveWindow([W]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', [NullString]::Value), 0, 40, 1000, 560, $true) | Out-Null
 if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
-if ($env:PART -eq 'desk') { . ./test-desk.ps1; exit $script:bad }
+if ($env:PART -in 'tasks', 'desk', 'dock') { . ./test-desk.ps1; exit $script:bad }
 if ($env:PART -eq 'files') { . ./test-full.ps1; . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
-Shot '00-before'; $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
-$wall0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; $dvr0 = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled
+$tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
+if ($env:PART -eq 'app') {
+Shot '00-before'; $wall0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; $dvr0 = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled
 
 $p = Start-Process $exe -PassThru; Start-Sleep 7; Check 'app opens' (!$p.HasExited); Shot '01-speed'
 Check 'nothing on at first' (!(Test-Path "$k\Backup"))
@@ -46,7 +47,9 @@ $p = Start-Process $exe '--page=5' -PassThru; Start-Sleep 6; Shot '15-undo-dark'
 $u = Ui 'Undo everything' $T::Button; if ($u) { $u.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 14 }; Shot '16-undone'
 Check 'undo: no backups left' (!(Get-ChildItem "$k\Backup" -ea 0) -and !(Get-ChildItem 'HKLM:\Software\FabiosWindowsRemixer\Backup' -ea 0)); Check 'undo: dock closed' ((Bars) -eq 0); Check 'undo: wallpaper back' ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -eq $wall0)
 Check 'undo: browser limit gone' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).TotalMemoryLimitMb); Check 'undo: widgets back' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests); if ($tray -ne 0) { Check 'undo: taskbar back' ([W]::IsWindowVisible($tray)) }
-Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
+Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force
+}
+if ($env:PART -eq 'keys') {
 # The Dock gets killed the hard way: the taskbar must come back. Then uninstall from a copy, because it deletes its own file.
 $u = "$env:TEMP\rx\FabiosWindowsRemixer.exe"; mkdir "$env:TEMP\rx" -Force | Out-Null; Copy-Item $exe $u -Force
 Start-Process $u '--bars'; Start-Sleep 5; Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars' | % { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 3
@@ -62,6 +65,8 @@ WinTap 0x49; Start-Sleep 2; Check 'Win+I opens our Settings' (Seen 'System Setti
 WinTap 0x45; Start-Sleep 2; Check 'Win+E opens Files' (@(Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *').Count -gt 0); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 New-Item "$k\Backup\bars" -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
 $q = Start-Process $u '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: finished' ($q.ExitCode -eq 0); Check 'uninstall: dock closed' ((Bars) -eq 0); Check 'uninstall: settings gone' (!(Test-Path $k)); Check 'uninstall: no autostart' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').FabiosWindowsRemixer); Check 'uninstall: app deleted' (!(Test-Path $u))
+}
+if ($env:PART -eq 'update') {
 # A second account that is signed in: only the Speed page row and the sign-out itself.
 $pw = 'Rx!' + [guid]::NewGuid().ToString('N').Substring(0, 11); net user rxguest $pw /add | Out-Null; net localgroup 'Remote Desktop Users' rxguest /add | Out-Null
 Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
@@ -77,4 +82,5 @@ $q = Ui 'Not now' $T::Button; Check 'update: the Dock asks first' ($null -ne $q)
 if ($q) { $r = $q.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 7; Shot '23-later'; Check 'update: Not now closes the question' (!(Seen 'Remixer update')); $e = Ui 'Update ready' $T::Button; Check 'update: a button stays at the top right' ($null -ne $e); if ($e) { $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); $e = Ui 'Update now' $T::Button; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) } }
 for ($i = 0; $i -lt 60 -and $v1 -eq $v0; $i++) { Start-Sleep 1; $v1 = (Get-Item "$z\FabiosWindowsRemixer.exe" -ea 0).VersionInfo.FileVersion; if (!$v1) { $v1 = $v0 } }; "updated after $i s"; Start-Sleep 6
 Check "dock updates after a yes ($v0 to $v1)" ($v0 -eq '1.0.0.0' -and $v1 -ne $v0); Check 'dock runs again after the update' ((Bars) -eq 1); if ($tray -ne 0) { Check 'taskbar still hidden after the update' (![W]::IsWindowVisible($tray)) }; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force
+}
 "$script:bad failed"; exit $script:bad

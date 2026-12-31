@@ -1,4 +1,4 @@
-# Tidy desktop, dragging in the Dock, notifications, Task Manager, search and the update question. Uses the helpers in test.ps1.
+# Parts 'tasks', 'desk' and 'dock': tidy desktop, dragging in the Dock, notifications, Task Manager, search and the update question. Uses the helpers in test.ps1.
 $auto = [Windows.Automation.AutomationElement]; function Prop($p, $v) { New-Object Windows.Automation.PropertyCondition $p, $v }
 function Wait($test) { for ($i = 0; $i -lt 25; $i++) { if (& $test) { return $true }; Start-Sleep -m 300 }; $false }
 function Win($title) { $h = [W]::FindWindow([NullString]::Value, $title); if ($h -ne [IntPtr]::Zero -and [W]::IsWindowVisible($h)) { $auto::FromHandle($h) } }
@@ -9,6 +9,7 @@ function Tap($e) { if ($e) { $x, $y = Mid $e; Click $x $y; Start-Sleep 1 } }
 function Drag($x1, $y1, $x2, $y2, $down, $up) { [W]::SetCursorPos($x1, $y1) | Out-Null; Start-Sleep -m 400; [W]::mouse_event($down, 0, 0, 0, 0); 1..12 | % { [W]::SetCursorPos([int]($x1 + ($x2 - $x1) * $_ / 12), [int]($y1 + ($y2 - $y1) * $_ / 12)) | Out-Null; Start-Sleep -m 60 }; Start-Sleep -m 300; [W]::mouse_event($up, 0, 0, 0, 0); Start-Sleep 1 }
 [void][Reflection.Assembly]::LoadFrom($exe); $app = "Fabio's Windows Remixer"
 
+if ($env:PART -eq 'tasks') {
 # --- The app: search, Customize, Task Manager
 $p = Start-Process $exe -PassThru; Start-Sleep 7; Tap (In $app 'Memory in use'); Check 'app: a click on the memory shows Task Manager' (Wait { (Names $app) -contains 'Biggest first' }); Start-Sleep 5; Shot 'd1-tasks'
 $l = [Remixer.Core]::ListRunning(); Start-Sleep 1; $t = Measure-Command { $l = [Remixer.Core]::ListRunning() }; $mb = [int](($l | measure Bytes -Sum).Sum / 1MB); $real = [int]((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ? Name -eq '_Total').WorkingSetPrivate / 1MB); "running: $($l.Count) apps, $mb MB, Windows says $real MB, took $([int]$t.TotalMilliseconds) ms, processor $([int]($l | measure Cpu -Sum).Sum)%"
@@ -19,7 +20,8 @@ $s = In $app 'Search the app'; $s.GetCurrentPattern([Windows.Automation.ValuePat
 $s.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('zzzz'); Start-Sleep 1; Check 'search: says when nothing matches' ((Names $app) -contains 'Nothing matches. Try another word.'); $s.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue(''); Check 'search: emptied, the page is back' (Wait { (Names $app) -contains 'Biggest first' })
 Nav 'Customize'; Start-Sleep 5; Shot 'd3-customize'; $n = Names $app; $pic = $n | ? { $_ -like 'Wallpaper *.jpg' } | select -First 1; Check 'customize: shows wallpapers' ($null -ne $pic); $w0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; if ($pic) { (In $app $pic).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 3; "wallpaper $w0 to $((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper)"; Check 'customize: a click sets the wallpaper' ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -like ('*' + $pic.Substring(10))) }
 Nav 'Settings'; Check 'app: Settings opens our own Settings' (Wait { $null -ne (Win 'System Settings') }); Check 'app: its own page stays' ((Names $app) -contains 'Clock: 24 hour'); Get-Process FabiosWindowsRemixer | Stop-Process -Force; Start-Sleep 1
-
+}
+if ($env:PART -eq 'desk') {
 # --- Tidy desktop
 $d = [Environment]::GetFolderPath('Desktop'); 1..9 | % { Set-Content "$d\file$_.txt" $_ }; Start-Sleep 3; $before = [Remixer.Desk]::Spots(); $size0 = [Remixer.Desk]::IconSize; "desktop: $($before.Count) icons, size $size0"; Shot 'd4-desk-before'
 Start-Process $exe '--bars'; Start-Sleep 9; $tw = [Remixer.Core]::Look | ? Id -eq 'desk'
@@ -32,7 +34,8 @@ $tw.Apply(); Start-Sleep 2; $a = Tidy; $c1 = Cells $a; "laid out: $c1"; Shot 'd5
 $m = [Remixer.Pc]::Screen; $other = [Remixer.Pc]::Screens() | ? { $_[0] -ne $m[0] -and $_[0] -ge 1024 } | sort { -$_[0] } | select -First 1
 if ($other) { [void][Remixer.Pc]::TryScreen($other[0], $other[1], $other[2], $false); Start-Sleep 9; $c3 = Cells (Tidy); "at $($other -join 'x'): $c3"; Shot 'd7-desk-other-screen'; Check "desktop: same places at $($other[0]) x $($other[1])" ($c3 -eq $c2); [Remixer.Pc]::OldScreen(); Start-Sleep 9; Check 'desktop: same places back on the first screen' ((Cells (Tidy)) -eq $c2) } else { 'only one resolution here' }
 Get-Process FabiosWindowsRemixer | Stop-Process -Force; Start-Sleep 2; $tw.Revert(); Start-Sleep 2; $after = [Remixer.Desk]::Spots(); Check 'desktop: undo puts every icon back' ((($before | sort) -join ' ') -eq (($after | sort) -join ' ')); if (Compare-Object $before $after) { "before $before"; "after $after" }; Check 'desktop: undo puts the size back' ([Remixer.Desk]::IconSize -eq $size0); Shot 'd8-desk-undone'
-
+}
+if ($env:PART -eq 'dock') {
 # --- Drag in the Dock
 $pin = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"; mkdir $pin -Force | Out-Null; $sh = New-Object -ComObject WScript.Shell; foreach ($x in @('Notepad', 'notepad'), @('Character Map', 'charmap'), @('Paint', 'mspaint')) { $k2 = $sh.CreateShortcut("$pin\$($x[0]).lnk"); $k2.TargetPath = "$env:WINDIR\System32\$($x[1]).exe"; $k2.Save(); Start-Sleep 1 }
 Start-Process $exe '--bars'; Start-Sleep 9; function Order { ('Notepad', 'Character Map', 'Paint' | sort { (In 'DockBar' $_).Current.BoundingRectangle.X }) -join ', ' }
@@ -44,4 +47,5 @@ Get-Process FabiosWindowsRemixer | Stop-Process -Force; Start-Sleep 2; Start-Pro
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Pizza is here</text><text>It is at the door</text></binding></visual></toast>'); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show((New-Object Windows.UI.Notifications.ToastNotification $xml)); Start-Sleep 8
 Tap (In 'MenuBar' 'Calendar and notifications'); $ok = Wait { (Names 'Remixer CalendarPop') -contains 'Pizza is here' }; Shot 'd10-calendar'; "calendar: $((Names 'Remixer CalendarPop' | select -Last 12) -join ' / ')"; Check 'calendar: shows the notification' $ok; if ($ok) { Tap (In 'Remixer CalendarPop' 'Dismiss Pizza is here'); Check 'calendar: dismiss' (Wait { (Names 'Remixer CalendarPop') -notcontains 'Pizza is here' }) }
+}
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; "$script:bad failed"
