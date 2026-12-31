@@ -58,17 +58,18 @@ namespace Remixer
             Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
             // The Dock keeps the app up to date by itself, but never in the middle of a game or while the main window is open.
-            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(app)); }; upd.Start();
+            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(upd)); }; upd.Start();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);
             app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
         }
 
-        static void SelfUpdate(Application app)
+        static void SelfUpdate(DispatcherTimer upd)
         {
-            try { var i = Updater.Check(); if (i == null) return; Updater.Install(i, p => { }); } catch { return; }
-            updated = true; // Tick restarts the Dock, but not while a game fills the screen
+            bool ok = false; try { var i = Updater.Check(); ok = !Updater.Failed; if (i != null) { Updater.Install(i, p => { }); updated = true; } } catch { ok = false; }
+            // Tick restarts the Dock, but not while a game fills the screen. No internet yet, as right after signing in: look again soon.
+            if (!ok) upd.Dispatcher.BeginInvoke((Action)(() => upd.Interval = TimeSpan.FromMinutes(10)));
         }
         static bool restart; static volatile bool updated;
 
@@ -197,9 +198,9 @@ namespace Remixer
         public DockBar()
         {
             AllowsTransparency = true; Background = Brushes.Transparent; Height = Unit * (1 + Grow) + 70; AllowDrop = true;
-            var plate = new Border { CornerRadius = new CornerRadius(24), Background = new LinearGradientBrush(Tint("FFFFFF", "48484C"), Tint("ECECF1", "2A2A2D"), 90), BorderBrush = Ui.Pick("#F2FFFFFF", "#40FFFFFF"), BorderThickness = new Thickness(1), Height = Unit + 20, VerticalAlignment = VerticalAlignment.Bottom };
-            var inner = new Grid(); inner.Children.Add(plate); row.Margin = new Thickness(8, 0, 8, 5); inner.Children.Add(row);
-            shelf = new Border { Child = inner, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
+            var plate = new Border { CornerRadius = new CornerRadius(24), Background = new LinearGradientBrush(Tint("FFFFFF", "48484C"), Tint("ECECF1", "2A2A2D"), 90), BorderBrush = Ui.Pick("#F2FFFFFF", "#40FFFFFF"), BorderThickness = new Thickness(1), Height = Unit + 20, Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Bottom };
+            var inner = new Grid(); inner.Children.Add(plate); row.Margin = new Thickness(8, 0, 8, 0); inner.Children.Add(row);
+            shelf = new Border { Child = inner, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
             label = new Border { CornerRadius = new CornerRadius(7), Background = Ui.Pick("#F7FFFFFF", "#F72E3240"), Padding = new Thickness(10, 4, 10, 5), Child = labelText = new TextBlock { FontSize = 13, Foreground = Ui.Text }, Visibility = Visibility.Collapsed }; over.Children.Add(label);
             var g = new Grid { RenderTransform = slide }; g.Children.Add(shelf); g.Children.Add(over); Content = g;
             shelf.MouseMove += (s, e) => { mouse = e.GetPosition(this).X; Aim(); };
@@ -288,7 +289,8 @@ namespace Remixer
                 else icon = new Border { CornerRadius = new CornerRadius(11), Background = Ui.Accent, Child = new TextBlock { Text = i.Name.Substring(0, 1).ToUpper(), FontSize = 20, Foreground = Ui.AccentText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             }
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality); icon.Width = icon.Height = Unit; i.Icon = icon;
-            var s = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom }; s.Children.Add(icon); s.Children.Add(i.Dot = new Ellipse { Width = 4, Height = 4, Fill = Ui.Text, Margin = new Thickness(0, 4, 0, 0), Opacity = 0 });
+            // The cell reaches down to the edge of the screen, so a click there still hits the icon and not the desktop behind it.
+            var s = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 11) }; s.Children.Add(icon); s.Children.Add(i.Dot = new Ellipse { Width = 4, Height = 4, Fill = Ui.Text, Margin = new Thickness(0, 4, 0, 0), Opacity = 0 });
             i.Cell = new DockCell { Width = Unit + Gap, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) }; i.Cell.Children.Add(s); System.Windows.Automation.AutomationProperties.SetName(i.Cell, i.Name);
             i.Cell.MouseLeftButtonUp += (o, e) => { if (i.Click != null) i.Click(); else Activate(i); };
             i.Cell.MouseRightButtonUp += (o, e) =>
@@ -360,7 +362,7 @@ namespace Remixer
             row.Children.Clear(); items.Clear(); sep = null; bool split = false;
             foreach (var i in all)
             {
-                if (!split && (!i.Pinned || i == trash)) { split = true; row.Children.Add(sep = new Rectangle { Width = 1, Height = Unit - 6, Fill = Ui.Dim, Opacity = 0.4, Margin = new Thickness(6, 0, 6, 10), VerticalAlignment = VerticalAlignment.Bottom }); }
+                if (!split && (!i.Pinned || i == trash)) { split = true; row.Children.Add(sep = new Rectangle { Width = 1, Height = Unit - 6, Fill = Ui.Dim, Opacity = 0.4, Margin = new Thickness(6, 0, 6, 21), VerticalAlignment = VerticalAlignment.Bottom }); }
                 row.Children.Add(i.Cell); items.Add(i);
             }
             Place(); Aim();

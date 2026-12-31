@@ -6,7 +6,7 @@ public static class W {
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,IntPtr e);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,IntPtr e);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int i);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int i); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r);
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null; mkdir shots -Force | Out-Null; $script:bad = 0; $exe = (Resolve-Path FabiosWindowsRemixer.exe).Path; $k = 'HKCU:\Software\FabiosWindowsRemixer'
@@ -18,6 +18,8 @@ function Ui($name, $type) { $r = [Windows.Automation.AutomationElement]::RootEle
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $T = [Windows.Automation.ControlType]
 function Nav($n) { $e = Ui $n $T::RadioButton; if ($e) { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { Check "page $n" $false }; Start-Sleep 2 }
 function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Sleep 1; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
+# GitHub's own window sometimes lies over the Dock, and then the Dock rightly slides away.
+[W]::MoveWindow([W]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', [NullString]::Value), 0, 40, 1000, 560, $true) | Out-Null
 if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
 if ($env:PART -eq 'files') { . ./test-full.ps1; . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
 Shot '00-before'; $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
@@ -66,7 +68,9 @@ $p = Start-Process $exe -PassThru; Start-Sleep 7; Shot '20-free'
 if (quser 2>$null | Select-String rxguest) { $e = Ui 'Sign out rxguest' $T::Button; for ($i = 0; $i -lt 3 -and !$e; $i++) { Nav 'Debloat'; Nav 'Speed'; $e = Ui 'Sign out rxguest' $T::Button }; Check 'other account is listed' ($null -ne $e); if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); for ($i = 0; $i -lt 25 -and (quser 2>$null | Select-String rxguest); $i++) { Start-Sleep 1 }; Check 'other account is signed out' (!(quser 2>$null | Select-String rxguest)) } } else { Shot '21-mstsc'; 'could not sign a second account in here, sign-out not tested' }
 Get-Process mstsc, FabiosWindowsRemixer -ea 0 | Stop-Process -Force; cmdkey /delete:TERMSRV/127.0.0.2 | Out-Null
 # The Dock updates itself: a copy that thinks it is version 1.0.0 and checks after 5 seconds.
-$z = "$env:TEMP\rxupd"; mkdir $z -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $z; $t1 = [IO.File]::ReadAllText("$z\Core.cs") -replace 'Version\("[\d.]+"\)', 'Version("1.0.0.0")'; [IO.File]::WriteAllText("$z\Core.cs", $t1); $t2 = [IO.File]::ReadAllText("$z\Bars.cs").Replace('TimeSpan.FromMinutes(2)', 'TimeSpan.FromSeconds(5)'); [IO.File]::WriteAllText("$z\Bars.cs", $t2)
-Push-Location $z; ./build.ps1; Pop-Location; $v0 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion; Start-Process "$z\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 25; $v1 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion
+$z = "$env:TEMP\rxupd"; mkdir $z -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $z; $t1 = [IO.File]::ReadAllText("$z\Core.cs") -replace 'Version\("[\d.]+"\)', 'Version("1.0.0.0")'; [IO.File]::WriteAllText("$z\Core.cs", $t1); $t2 = [IO.File]::ReadAllText("$z\Bars.cs").Replace('TimeSpan.FromMinutes(2)', 'TimeSpan.FromSeconds(5)').Replace('TimeSpan.FromMinutes(10)', 'TimeSpan.FromSeconds(5)'); [IO.File]::WriteAllText("$z\Bars.cs", $t2)
+$t3 = [IO.File]::ReadAllText("$z\Update.cs").Replace('var a = r.GetResponse();', 'if (File.Exists(Core.Exe + ".offline")) throw new WebException(); var a = r.GetResponse();'); [IO.File]::WriteAllText("$z\Update.cs", $t3); Set-Content "$z\FabiosWindowsRemixer.exe.offline" 1 # no internet at first
+Push-Location $z; ./build.ps1; Pop-Location; $v0 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion; Start-Process "$z\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 15; $v1 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion; Check 'no update without internet' ($v1 -eq $v0); Remove-Item "$z\FabiosWindowsRemixer.exe.offline"
+for ($i = 0; $i -lt 60 -and $v1 -eq $v0; $i++) { Start-Sleep 1; $v1 = (Get-Item "$z\FabiosWindowsRemixer.exe" -ea 0).VersionInfo.FileVersion; if (!$v1) { $v1 = $v0 } }; "updated after $i s"; Start-Sleep 6
 Check "dock updates itself ($v0 to $v1)" ($v0 -eq '1.0.0.0' -and $v1 -ne $v0); Check 'dock runs again after the update' ((Bars) -eq 1); if ($tray -ne 0) { Check 'taskbar still hidden after the update' (![W]::IsWindowVisible($tray)) }; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force
 "$script:bad failed"; exit $script:bad
