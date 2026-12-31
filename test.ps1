@@ -50,10 +50,23 @@ Check 'dock killed: taskbar restored' ($null -eq (Get-ItemProperty $k -ea 0).Tas
 $v = "$env:TEMP\rxkey"; mkdir $v -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $v; $src = [IO.File]::ReadAllText("$v\Shell.cs"); $new = $src.Replace('if ((flags & 0x10) != 0) return', 'if ((flags & 0x10) != 0 && (long)Marshal.ReadIntPtr(l, 16) != 0x7E57) return'); Check 'key test copy made' ($src -ne $new)
 [IO.File]::WriteAllText("$v\Shell.cs", $new); Push-Location $v; ./build.ps1; Pop-Location; $x = [IntPtr]0x7E57; Start-Process "$v\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 6
 function WinTap($c = 0) { [W]::keybd_event(0x5B, 0, 0, $x); if ($c) { [W]::keybd_event($c, 0, 0, $x); [W]::keybd_event($c, 0, 2, $x) }; [W]::keybd_event(0x5B, 0, 2, $x); Start-Sleep 3 }
-function Seen($t) { [W]::FindWindow([NullString]::Value, $t) -ne [IntPtr]::Zero }
+function Seen($t) { $h = [W]::FindWindow([NullString]::Value, $t); $h -ne [IntPtr]::Zero -and [W]::IsWindowVisible($h) } # Start stays in memory, hidden
 WinTap; Check 'Windows key opens Start' (Seen 'Remixer StartMenu'); Shot '17-winkey'; [Windows.Forms.SendKeys]::SendWait('edge'); Start-Sleep 2; Shot '18-search'; WinTap; Check 'Windows key closes Start' (!(Seen 'Remixer StartMenu'))
 WinTap 0x41; Check 'Win+A opens quick settings' (Seen 'Remixer QuickPanel'); WinTap 0x53; Check 'Win+S opens search' (Seen 'Remixer StartMenu'); [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 WinTap 0x45; Start-Sleep 2; Check 'Win+E opens Files' (@(Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *').Count -gt 0); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 New-Item "$k\Backup\bars" -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
 $q = Start-Process $u '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: finished' ($q.ExitCode -eq 0); Check 'uninstall: dock closed' ((Bars) -eq 0); Check 'uninstall: settings gone' (!(Test-Path $k)); Check 'uninstall: no autostart' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').FabiosWindowsRemixer); Check 'uninstall: app deleted' (!(Test-Path $u))
+. ./test-speed.ps1
+. ./test-files.ps1
+# A second account that is signed in: only the Speed page row and the sign-out itself.
+$pw = 'Rx!' + [guid]::NewGuid().ToString('N').Substring(0, 11); net user rxguest $pw /add | Out-Null; net localgroup 'Remote Desktop Users' rxguest /add | Out-Null
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
+cmdkey /generic:TERMSRV/127.0.0.2 /user:rxguest /pass:$pw | Out-Null; Start-Process mstsc '/v:127.0.0.2 /w:800 /h:600'; for ($i = 0; $i -lt 20 -and !(quser 2>$null | Select-String rxguest); $i++) { Start-Sleep 1 }
+$p = Start-Process $exe -PassThru; Start-Sleep 7; Shot '20-free'
+if (quser 2>$null | Select-String rxguest) { $e = Ui 'Sign out rxguest' $T::Button; Check 'other account is listed' ($null -ne $e); if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); for ($i = 0; $i -lt 25 -and (quser 2>$null | Select-String rxguest); $i++) { Start-Sleep 1 }; Check 'other account is signed out' (!(quser 2>$null | Select-String rxguest)) } } else { Shot '21-mstsc'; 'could not sign a second account in here, sign-out not tested' }
+Get-Process mstsc, FabiosWindowsRemixer -ea 0 | Stop-Process -Force; cmdkey /delete:TERMSRV/127.0.0.2 | Out-Null
+# The Dock updates itself: a copy that thinks it is version 1.0.0 and checks after 5 seconds.
+$z = "$env:TEMP\rxupd"; mkdir $z -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $z; $t1 = [IO.File]::ReadAllText("$z\Core.cs") -replace 'Version\("[\d.]+"\)', 'Version("1.0.0.0")'; [IO.File]::WriteAllText("$z\Core.cs", $t1); $t2 = [IO.File]::ReadAllText("$z\Bars.cs").Replace('TimeSpan.FromMinutes(2)', 'TimeSpan.FromSeconds(5)'); [IO.File]::WriteAllText("$z\Bars.cs", $t2)
+Push-Location $z; ./build.ps1; Pop-Location; $v0 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion; Start-Process "$z\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 25; $v1 = (Get-Item "$z\FabiosWindowsRemixer.exe").VersionInfo.FileVersion
+Check "dock updates itself ($v0 to $v1)" ($v0 -eq '1.0.0.0' -and $v1 -ne $v0); Check 'dock runs again after the update' ((Bars) -eq 1); if ($tray -ne 0) { Check 'taskbar still hidden after the update' (![W]::IsWindowVisible($tray)) }; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force
 "$script:bad failed"; exit $script:bad

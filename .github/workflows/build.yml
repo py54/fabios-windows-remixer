@@ -16,7 +16,7 @@ jobs:
       - name: Try it on real Windows
         id: try
         shell: powershell
-        timeout-minutes: 8
+        timeout-minutes: 14
         run: ./test.ps1 *>&1 | Tee-Object result.txt; exit $LASTEXITCODE
       - name: Save the pictures
         if: always()
@@ -26,6 +26,7 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures from the last run"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
       - name: Release if the version is new
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

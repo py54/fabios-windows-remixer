@@ -23,7 +23,7 @@ namespace Remixer
         static MenuBar bar; static DockBar dock; static int tick; static bool full; public static bool ShowTaskbar; static KeyHook keys; static Native.WinEvent watch; static IntPtr watched;
         public static double DockHeight { get { return dock == null ? 80 : dock.PixelHeight / dock.Scale; } }
         public static string TimeFormat { get { return Opt.Is("clock", "24 hour") ? "HH:mm" : "h:mm tt"; } }
-        public static void OpenStart() { if (Opt.Is("start", "Custom")) Pop.Toggle(() => new StartMenu()); else Native.WinKey('\0'); }
+        public static void OpenStart() { if (Opt.Is("start", "Custom")) Pop.Toggle(() => StartMenu.One); else Native.WinKey('\0'); }
         public static void OpenQuick() { Pop.Toggle(() => new QuickPanel()); }
         public static void OpenCalendar() { Pop.Toggle(() => new CalendarPop()); }
         public static void OpenFiles() { if (Opt.Is("files", "Custom")) Core.Open(Core.Exe, "--files"); else Core.Open("explorer.exe"); }
@@ -47,17 +47,26 @@ namespace Remixer
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
             var reload = new EventWaitHandle(false, EventResetMode.AutoReset, Core.BarsReload);
-            ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Ui.Init(app); Build(); tick = 0; })), null, -1, false);
+            ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Opt.Reread(); Ui.Init(app); StartMenu.Forget(); Build(); tick = 0; StartMenu.Prepare(); })), null, -1, false);
             app.Exit += (s, e) => { ShowTaskbar = true; keys.Set(false); // or Watch would hide the taskbar again as we bring it back
                  Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
-            Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar();
-            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Load();
+            Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp();
+            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare();
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick(); Ui.Rest(6);
-            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); return 0;
+            // The Dock keeps the app up to date by itself, but never in the middle of a game or while the main window is open.
+            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { upd.Interval = TimeSpan.FromHours(3); if (!full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(app)); }; upd.Start();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
+            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
         }
+
+        static void SelfUpdate(Application app)
+        {
+            try { var i = Updater.Check(); if (i == null) return; Updater.Install(i, p => { }); } catch { return; }
+            app.Dispatcher.BeginInvoke((Action)(() => { restart = true; app.Shutdown(); }));
+        }
+        static bool restart;
 
         static void Tick()
         {

@@ -351,6 +351,7 @@ namespace Remixer
                     var p = a.Split(new[] { ':' }, 4);
                     if (p[0] == "on") Speed.First(t => t.Admin && t.Id == p[1]).Apply();
                     else if (p[0] == "off") Speed.First(t => t.Admin && t.Id == p[1]).Revert();
+                    else if (p[0] == "signout") { if (!Native.SignOut(int.Parse(p[1]))) bad++; }
                     else if (p[0] == "st") SetStartup(p[1], Encoding.UTF8.GetString(Convert.FromBase64String(p[3])), p[2] == "1");
                 }
                 catch { bad++; }
@@ -409,6 +410,13 @@ namespace Remixer
             var b = new byte[12]; b[0] = (byte)(on ? 2 : 3);
             if (!on) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(b, 4);
             using (var k = (where.StartsWith("hklm") ? Registry.LocalMachine : Registry.CurrentUser).CreateSubKey(Approved[where])) k.SetValue(name, b, RegistryValueKind.Binary);
+        }
+
+        // ---- Other accounts still signed in. Windows only lets an admin sign them out.
+        public static string SignOut(int session)
+        {
+            try { using (var p = Process.Start(new ProcessStartInfo(Exe, "--admin signout:" + session) { UseShellExecute = true, Verb = "runas" })) { p.WaitForExit(); return p.ExitCode == 0 ? null : "Windows couldn\u2019t sign that account out."; } }
+            catch { return "Nothing changed. Windows needs your OK on the admin prompt."; }
         }
 
         // ---- Apps running right now
@@ -473,6 +481,25 @@ namespace Remixer
         public static int ProcessCount() { return ProcessIds().Length; }
         [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int s);
         public static int SessionOf(int pid) { int s; return ProcessIdToSessionId(pid, out s) ? s : -1; }
+        public class Session { public int Id, Programs; public string Name; }
+        [StructLayout(LayoutKind.Sequential)] struct WTS { public int id; public IntPtr name; public int state; }
+        [DllImport("wtsapi32.dll")] static extern bool WTSEnumerateSessionsW(IntPtr server, int zero, int version, out IntPtr list, out int count);
+        [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(IntPtr server, int id, int what, out IntPtr text, out int bytes);
+        [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+        [DllImport("wtsapi32.dll")] static extern bool WTSLogoffSession(IntPtr server, int id, bool wait);
+        public static List<Session> OtherSessions()
+        {
+            var l = new List<Session>(); IntPtr p; int n, me = SessionOf(Process.GetCurrentProcess().Id); if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out p, out n)) return l;
+            for (int i = 0; i < n; i++)
+            {
+                var s = (WTS)Marshal.PtrToStructure(p + i * Marshal.SizeOf(typeof(WTS)), typeof(WTS)); IntPtr t; int b; if (s.id == me || !WTSQuerySessionInformationW(IntPtr.Zero, s.id, 5, out t, out b)) continue;
+                var user = Marshal.PtrToStringUni(t); WTSFreeMemory(t); if (!string.IsNullOrEmpty(user)) l.Add(new Session { Id = s.id, Name = user, Programs = ProcessIds().Count(x => SessionOf(x) == s.id) });
+            }
+            WTSFreeMemory(p); return l;
+        }
+        public static bool SignOut(int id) { return OtherSessions().Any(s => s.Id == id) && WTSLogoffSession(IntPtr.Zero, id, true); }
+        [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+        public static int DaysOn { get { return (int)(GetTickCount64() / 86400000); } }
         [StructLayout(LayoutKind.Sequential)] struct PMC { public int cb, faults; public IntPtr peakWs, ws, qpp, qp, qpnp, qnp, pagefile, peakPagefile; }
         [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, out PMC c, int cb);
 

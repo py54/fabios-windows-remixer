@@ -25,9 +25,12 @@ namespace Remixer
     {
         const string Key = Core.AppKey + "\\Style";
         public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" } };
-        public static string Get(string n) { return Core.Read(Registry.CurrentUser, Key, n) as string ?? Default[n]; }
-        public static void Set(string n, string v) { using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(n, v); }
-        public static void Reset() { Registry.CurrentUser.DeleteSubKeyTree(Key, false); }
+        // Kept in memory: the keyboard hook and the Dock ask many times a second.
+        static readonly ConcurrentDictionary<string, string> known = new ConcurrentDictionary<string, string>();
+        public static string Get(string n) { return known.GetOrAdd(n, k => Core.Read(Registry.CurrentUser, Key, k) as string ?? Default[k]); }
+        public static void Set(string n, string v) { using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(n, v); known.Clear(); }
+        public static void Reset() { Registry.CurrentUser.DeleteSubKeyTree(Key, false); known.Clear(); }
+        public static void Reread() { known.Clear(); }
         public static bool Is(string n, string v) { return Get(n) == v; }
     }
 
@@ -37,10 +40,13 @@ namespace Remixer
         static readonly BlockingCollection<Action> work = new BlockingCollection<Action>(); static readonly ConcurrentDictionary<string, ImageSource> cache = new ConcurrentDictionary<string, ImageSource>();
         static Icons() { var t = new Thread(() => { foreach (var a in work.GetConsumingEnumerable()) try { a(); } catch { } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
         public static void Run(Action a) { work.Add(a); }
+        // Files raises this when it leaves a folder, so icons still waiting for the old folder are skipped.
+        public static volatile int Turn;
         public static void Into(Image img, string key, string path, int px, int flags)
         {
+            int turn = Turn;
             ImageSource s; if (cache.TryGetValue(key, out s)) { img.Source = s; return; }
-            img.Tag = key; work.Add(() => { ImageSource r; if (!cache.TryGetValue(key, out r)) { r = Native.IconOf(path, px, flags); if (cache.Count > 1500) cache.Clear(); if (r != null) cache[key] = r; } img.Dispatcher.BeginInvoke((Action)(() => { if ((string)img.Tag == key) img.Source = r; })); });
+            img.Tag = key; work.Add(() => { if (turn != Turn) return; ImageSource r; if (!cache.TryGetValue(key, out r)) { r = Native.IconOf(path, px, flags); if (cache.Count > 1500) cache.Clear(); if (r != null) cache[key] = r; } img.Dispatcher.BeginInvoke((Action)(() => { if ((string)img.Tag == key) img.Source = r; })); });
         }
     }
 
@@ -94,22 +100,37 @@ namespace Remixer
     // A glass pop-up that closes when you click somewhere else or press Esc.
     public class Pop : Window
     {
-        protected readonly Border Glass; static readonly Dictionary<Type, Pop> open = new Dictionary<Type, Pop>(); static readonly Dictionary<Type, DateTime> closed = new Dictionary<Type, DateTime>(); bool closing;
+        protected readonly Border Glass; readonly Grid root = new Grid(); readonly TranslateTransform move; readonly double from; bool closing;
+        // True for a window that is only hidden, so it opens at once the next time.
+        protected bool Stays;
+        static readonly Dictionary<Type, Pop> open = new Dictionary<Type, Pop>(); static readonly Dictionary<Type, DateTime> closed = new Dictionary<Type, DateTime>();
         protected Pop(double w, double h, bool fromTop)
         {
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; Title = "Remixer " + GetType().Name; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); UseLayoutRounding = true;
-            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60);
-            var move = new TranslateTransform(0, fromTop ? -14 : 14); Glass = new Border { Margin = new Thickness(16), CornerRadius = new CornerRadius(26), Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(20), RenderTransform = move, Opacity = 0, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.28 } }; Content = Glass;
-            Loaded += (s, e) => { var ease = new CubicEase { EasingMode = EasingMode.EaseOut }; Glass.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(140))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease }); Front(); };
+            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60); from = fromTop ? -12 : 12;
+            // A soft shadow made of rings. A real blur has to be worked out again for every frame, which made opening stutter.
+            var dark = new byte[] { 34, 25, 17, 11, 6, 3 }; for (int i = 0; i < dark.Length; i++) root.Children.Add(new Border { Margin = new Thickness(14 - i * 2, 16 - i * 2, 14 - i * 2, 12 - i * 2), CornerRadius = new CornerRadius(28 + i * 2), BorderThickness = new Thickness(2.5), BorderBrush = new SolidColorBrush(Color.FromArgb(dark[i], 0, 0, 0)), IsHitTestVisible = false });
+            Glass = new Border { Margin = new Thickness(16), CornerRadius = new CornerRadius(26), Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(20) };
+            root.Children.Add(Glass); root.Opacity = 0; root.RenderTransform = move = new TranslateTransform(0, from); Content = root;
             Deactivated += (s, e) => Shut(); PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Shut(); };
         }
-        void Front() { Activate(); var h = new WindowInteropHelper(this).Handle; Native.ForceForeground(h); }
-        public void Shut() { if (closing) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; Close(); Ui.Rest(2); }
+        protected virtual void Opening() { }
+        protected virtual void Hidden() { }
+        void Enter()
+        {
+            closing = false; Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
+            root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(90))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        }
+        public void Shut()
+        {
+            if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow;
+            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(70)); a.Completed += (s, e) => { if (!closing) return; if (Stays) { Hide(); Hidden(); } else Close(); }; root.BeginAnimation(OpacityProperty, a);
+        }
         public static void Toggle<T>(Func<T> make) where T : Pop
         {
             Pop p; if (open.TryGetValue(typeof(T), out p)) { p.Shut(); return; }
             DateTime t; if (closed.TryGetValue(typeof(T), out t) && (DateTime.UtcNow - t).TotalMilliseconds < 250) return; // the same click just closed it
-            var w = make(); open[typeof(T)] = w; w.Show();
+            var w = make(); open[typeof(T)] = w; w.Enter();
         }
         protected static Button Pill(string text, Action a) { var b = new Button { Style = (Style)Application.Current.FindResource("Small"), Content = text, Margin = new Thickness(0, 0, 8, 0) }; b.Click += (s, e) => a(); return b; }
     }
@@ -119,7 +140,11 @@ namespace Remixer
     public class StartMenu : Pop
     {
         static List<AppItem> apps = new List<AppItem>(); static DateTime read; const string Used = Core.AppKey + "\\Used";
-        readonly TextBox box; readonly StackPanel body = new StackPanel(); Action first;
+        // One Start menu for as long as the Dock runs. It is made ahead of time, so the Windows key only has to show it.
+        static StartMenu one; public static StartMenu One { get { return one ?? (one = new StartMenu()); } }
+        public static void Forget() { if (one == null) return; var o = one; one = null; o.Close(); }
+        public static void Prepare() { Load(() => Application.Current.Dispatcher.BeginInvoke((Action)(() => { if (one != null) return; var w = One; w.ShowActivated = false; w.Left = w.Top = -20000; w.Show(); w.UpdateLayout(); w.Hide(); w.ShowActivated = true; }), DispatcherPriority.ApplicationIdle)); }
+        readonly TextBox box; readonly StackPanel body = new StackPanel(), home = new StackPanel(), often = new StackPanel(); readonly ScrollViewer scroll; Action first; string shownApps, shownOften;
         public static void Load(Action after = null)
         {
             if ((DateTime.UtcNow - read).TotalSeconds < 60) return; read = DateTime.UtcNow;
@@ -134,8 +159,7 @@ namespace Remixer
         }
         public StartMenu() : base(640, 620, false)
         {
-            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
-            var d = new DockPanel(); Glass.Child = d;
+            Stays = true; var d = new DockPanel(); Glass.Child = d;
             var hint = Ui.T("Search apps and settings", 15, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(18, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center;
             box = new TextBox { FontSize = 15, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(14, 10, 14, 10), VerticalContentAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(box, "Search apps and settings");
             var g = new Grid(); g.Children.Add(hint); g.Children.Add(box); var sb = new Border { Child = g, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Margin = new Thickness(0, 0, 0, 14) }; DockPanel.SetDock(sb, Dock.Top); d.Children.Add(sb);
@@ -143,36 +167,47 @@ namespace Remixer
             var who = Ui.T(Environment.UserName, 14, null, FontWeights.SemiBold); who.VerticalAlignment = VerticalAlignment.Center; foot.Children.Add(who);
             Button power = null; power = Pill("Power", () => { var m = new ContextMenu { PlacementTarget = power, Placement = System.Windows.Controls.Primitives.PlacementMode.Top }; Bars.PowerItems(m); m.IsOpen = true; }); power.Margin = new Thickness(0);
             foreach (var b in new[] { power, Pill("Settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); }), Pill("Files", () => { Shut(); Bars.OpenFiles(); }) }) { DockPanel.SetDock(b, Dock.Right); foot.Children.Add(b); }
-            d.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
+            d.Children.Add(scroll = new ScrollViewer { Content = home, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
             box.TextChanged += (s, e) => { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; Fill(); }; box.KeyDown += (s, e) => { if (e.Key == Key.Enter && first != null) first(); };
-            Loaded += (s, e) => box.Focus(); Fill(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
+            Fill();
         }
+        protected override void Opening()
+        {
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
+            Fill(); box.Focus(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
+        }
+        protected override void Hidden() { box.Text = ""; scroll.ScrollToTop(); }
         void Launch(AppItem a)
         {
             Shut(); using (var k = Registry.CurrentUser.CreateSubKey(Used)) { var n = k.GetValue(a.Id); k.SetValue(a.Id, (n is int ? (int)n : 0) + 1); } Core.Open("explorer.exe", "shell:AppsFolder\\" + a.Id);
         }
+        static readonly int Px = (int)Math.Round(40 * Ui.Scale);
         Button Tile(AppItem a)
         {
-            var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, 64, 4);
+            var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.LowQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, Px, 4); // already the right size, so drawing it is cheap
             var s = new StackPanel { Width = 82 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
             var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a); return b;
         }
-        void Section(string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, body.Children.Count == 0 ? 0 : 12, 0, 4); body.Children.Add(h); var w = new WrapPanel(); foreach (var a in l) w.Children.Add(Tile(a)); body.Children.Add(w); }
+        void Section(StackPanel to, string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); to.Children.Add(h); var w = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; foreach (var a in l) w.Children.Add(Tile(a)); to.Children.Add(w); }
         void Fill()
         {
-            body.Children.Clear(); first = null; var q = box.Text.Trim();
+            first = null; var q = box.Text.Trim();
             if (q == "")
             {
-                if (apps.Count == 0) { body.Children.Add(Ui.T("Loading your apps\u2026", 14, Ui.Dim)); return; }
-                using (var k = Registry.CurrentUser.OpenSubKey(Used)) if (k != null) { var top = apps.Where(a => k.GetValue(a.Id) is int).OrderByDescending(a => (int)k.GetValue(a.Id)).Take(6).ToList(); if (top.Count > 0) Section("Often used", top); }
-                Section("All apps", apps); return;
+                scroll.Content = home; if (apps.Count == 0) { home.Children.Clear(); home.Children.Add(Ui.T("Loading your apps\u2026", 14, Ui.Dim)); shownApps = null; return; }
+                // Only what changed is built again.
+                var now = string.Join("|", apps.Select(x => x.Id)); if (now != shownApps) { shownApps = now; shownOften = null; home.Children.Clear(); home.Children.Add(often); Section(home, "All apps", apps); }
+                var top = new List<AppItem>(); using (var k = Registry.CurrentUser.OpenSubKey(Used)) if (k != null) top = apps.Where(x => k.GetValue(x.Id) is int).OrderByDescending(x => (int)k.GetValue(x.Id)).Take(6).ToList();
+                now = string.Join("|", top.Select(x => x.Id)); if (now != shownOften) { shownOften = now; often.Children.Clear(); if (top.Count > 0) Section(often, "Often used", top); }
+                return;
             }
+            body.Children.Clear(); scroll.Content = body; scroll.ScrollToTop();
             Func<string, bool> hit = s => CultureInfo.CurrentCulture.CompareInfo.IndexOf(s, q, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
             var found = apps.Where(a => hit(a.Name)).OrderBy(a => a.Name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1).Take(30).ToList(); var links = Link.All.Where(l => hit(l.Name) || hit(l.Words)).Take(6).ToList();
-            if (found.Count > 0) { Section("Apps", found); first = () => Launch(found[0]); }
+            if (found.Count > 0) { Section(body, "Apps", found); first = () => Launch(found[0]); }
             if (links.Count > 0)
             {
-                var h = Ui.T("Settings", 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 12, 0, 4); body.Children.Add(h);
+                var h = Ui.T("Settings", 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); body.Children.Add(h);
                 foreach (var x in links) { var l = x; var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = l.Name, FontSize = 14, Margin = new Thickness(6, 2, 0, 2) }, HorizontalContentAlignment = HorizontalAlignment.Left }; b.Click += (s, e) => { Shut(); Core.Open(l.Uri); }; body.Children.Add(b); }
                 if (first == null) first = () => { Shut(); Core.Open(links[0].Uri); };
             }

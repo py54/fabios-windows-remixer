@@ -87,7 +87,10 @@ namespace Remixer
             app.Resources = (ResourceDictionary)XamlReader.Parse(x);
         }
 
-        // Trims memory once things have gone quiet.
+        public static readonly double Scale = ScreenScale();
+        static double ScreenScale() { using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96.0; }
+
+        // Hands memory back when a window is put away or a game starts. Never while something is in use: getting it back is what made clicks lag.
         static DispatcherTimer rest;
         public static void Rest(double seconds)
         {
@@ -177,7 +180,7 @@ namespace Remixer
             Grid.SetColumn(caps, 1); root.Children.Add(caps); shell.Children.Add(root); Content = shell;
             Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else GetUpdate(found); }))); };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); }; timer.Start(); Tick();
-            StateChanged += (s, e) => { if (WindowState == WindowState.Minimized) Ui.Rest(1); }; Deactivated += (s, e) => Ui.Rest(3);
+            StateChanged += (s, e) => { if (WindowState == WindowState.Minimized) Ui.Rest(1); };
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;
         }
         TextBlock memNote; readonly TextBlock version; readonly Grid shell = new Grid();
@@ -292,6 +295,25 @@ namespace Remixer
         }
         static void Baseline() { if (Core.Read(Registry.CurrentUser, Core.AppKey, "ProcessesBefore") == null) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.SetValue("ProcessesBefore", Native.ProcessCount()); }
 
+        // What really gives memory back: other accounts, apps that start by themselves, apps left open, and a restart.
+        void FreeRows()
+        {
+            Title2("Free up memory"); var g = Group(); Row(g, "Looking at what uses it\u2026", null);
+            Task.Run(() => new { others = Native.OtherSessions(), start = Core.ListStartup().Where(i => i.Enabled && i.Hint != "Keep on").ToList(), apps = Core.ListApps() }).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
+            {
+                if (page != 0 || !list.Children.Contains((UIElement)g.Parent)) return; g.Children.Clear(); if (t.IsFaulted) { Row(g, "Couldn\u2019t look at what uses it", "Open this page again to retry."); return; }
+                foreach (var x in t.Result.others)
+                {
+                    var o = x; Row(g, o.Name + " is still signed in", o.Programs + " programs run in the background for that account.", Act("Sign out", "Sign out " + o.Name, () =>
+                    { if (!busy && Bars.Confirm("Sign out " + o.Name + "?\n\nAnything that account has open closes. Work it didn\u2019t save is lost.")) Work("Signing out " + o.Name + "\u2026", () => Core.SignOut(o.Id), o.Name + " is signed out."); }));
+                }
+                var a = t.Result.apps.Take(3).Select(x => x.Name + " " + (x.Bytes / 1048576).ToString("N0") + " MB").ToArray(); if (a.Length > 0) Row(g, "Close what you\u2019re not using", "Biggest now: " + string.Join(", ", a), Act("Choose", "Choose apps to close", () => navs[2].IsChecked = true));
+                int n = t.Result.start.Count; if (n > 0) Row(g, n + (n == 1 ? " app starts" : " apps start") + " with Windows", string.Join(", ", t.Result.start.Take(5).Select(x => x.Name.Replace(".lnk", ""))) + (n > 5 ? " and more" : ""), Act("Choose", "Choose startup apps", () => navs[1].IsChecked = true));
+                int d = Native.DaysOn; if (d >= 3) Row(g, "Your PC has been on for " + d + " days", "A restart clears what apps leave behind.", Act("Restart", "Restart the PC", () => { if (Bars.Confirm("Restart now? Save your work first.")) Core.Run("shutdown.exe", "/r /t 0"); }));
+                if (g.Children.Count == 0) Row(g, "Nothing to clear", "Nothing extra is running.");
+            })));
+        }
+
         void DebloatPage()
         {
             Head("Debloat", "Take out what Windows adds and you never asked for.", false, "Turn on recommended"); TweakPage(Core.DebloatPage, true);
@@ -318,8 +340,8 @@ namespace Remixer
 
         void Show(int p)
         {
-            page = p; var none = new List<Tweak>(); Ui.Rest(0.7);
-            if (p == 0) { Head("Speed", "Make Windows lighter so games run smoother.", true, "Turn on recommended"); TweakPage(Core.SpeedPage, true); }
+            page = p; var none = new List<Tweak>();
+            if (p == 0) { Head("Speed", "Make Windows lighter so games run smoother.", true, "Turn on recommended"); FreeRows(); Title2("Lighter Windows"); TweakPage(Core.SpeedPage, true); }
             else if (p == 7) DebloatPage();
             else if (p == 3)
             {
