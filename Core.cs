@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace Remixer
 {
@@ -493,7 +493,7 @@ namespace Remixer
             for (int i = 0; i < n; i++)
             {
                 var s = (WTS)Marshal.PtrToStructure(p + i * Marshal.SizeOf(typeof(WTS)), typeof(WTS)); IntPtr t; int b; if (s.id == me || !WTSQuerySessionInformationW(IntPtr.Zero, s.id, 5, out t, out b)) continue;
-                var user = Marshal.PtrToStringUni(t); WTSFreeMemory(t); if (!string.IsNullOrEmpty(user)) l.Add(new Session { Id = s.id, Name = user, Programs = ProcessIds().Count(x => SessionOf(x) == s.id) });
+                var user = Marshal.PtrToStringUni(t); WTSFreeMemory(t); if (!string.IsNullOrEmpty(user)) l.Add(new Session { Id = s.id, Name = user, Programs = Process.GetProcesses().Count(x => x.SessionId == s.id) }); // ProcessIdToSessionId needs admin for other accounts
             }
             WTSFreeMemory(p); return l;
         }

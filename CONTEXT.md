@@ -37,7 +37,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.2.0)
+## Where things stand (31 Dec 2026, version 1.2.1)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
@@ -46,6 +46,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 Always test on GitHub, never on Fabio's PC. Pictures and `result.txt` are on the `ci-shots-app` and `ci-shots-files` branches. To test without releasing, push a branch and start the workflow by hand; only `main` releases.
 
 Good to know:
+- GitHub's machine always runs as admin, Fabio's PC doesn't. Check anything that asks about other accounts or processes without admin too.
 - `ItemTemplate` must not use a bare `ContentPresenter`: it nests itself until the app crashes.
 - WPF `Toggle()` from UI Automation doesn't raise `Click`, so tests have to really click a switch.
 - Undo and Uninstall don't cover the Startup apps switches, the Dark mode switch or removed built-in apps.
