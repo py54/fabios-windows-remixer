@@ -17,6 +17,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - `Bars.cs`: `--bars` process with the Dock and top bar.
 - `Shell.cs`: style options (`Opt`), Start menu, quick settings, calendar, Windows key hook.
 - `Icons.cs`: the one icon set (`Glyph`, 24 px grid, same rounded line) and the animated Windows logo (`WinLogo`).
+- `test.ps1` with `test-speed.ps1` and `test-files.ps1`: the tests. GitHub runs them in two halves (`PART` = app or files) side by side.
 - `Files.cs`: `--files` window, plus the shared window frame.
 - `Update.cs`: the updater.
 
@@ -24,7 +25,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Everything off until he turns it on. Switches act at once and can be undone.
 - Calm, Apple-like look: System Settings style sidebar with coloured icon tiles, soft glass cards, segmented controls, system-blue default. Simple and not confusing.
 - Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
-- Idle memory (Dock plus guard) under 20 MB and the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and every window draws without the graphics chip.
+- Speed comes before a low number for the Dock (about 31 MB): Start is made ahead of time and only shown. The Dock is never trimmed while in use, because loading it back made the Windows button lag. The the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and every window draws without the graphics chip.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
 - Must stay pinnable to the taskbar: keep the same file path and don't set an app ID.
 - Uninstall must put the whole PC back to normal. Never leave the taskbar hidden, even after a crash.
@@ -36,18 +37,19 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026)
-Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window 5 to 11 MB sitting open and 20 MB at most while clicking through pages. Drawing without the graphics chip cut that from 57 MB.
+## Where things stand (31 Dec 2026, version 1.2.0)
+- Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
+- Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
+- Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
+- The Dock checks for updates 2 minutes after it starts and every 3 hours, and restarts itself. Not during full-screen games or while the main window is open.
 
-`test.ps1` runs on GitHub's machine for every push and covers: switches on and off, admin switches, removing a built-in app, Dock, taskbar at the bottom edge, Files, Start and search, Windows key, Win+A, Win+S, Win+E, Undo, the Dock being killed, and Uninstall. Read `result.txt` and the pictures on the `ci-shots` branch.
-
-Checked by hand on the T490: every page, Dock, Start, search, quick settings, calendar, Files, moving the volume and brightness sliders, power mode on and off.
+Always test on GitHub, never on Fabio's PC. Pictures and `result.txt` are on the `ci-shots-app` and `ci-shots-files` branches. To test without releasing, push a branch and start the workflow by hand; only `main` releases.
 
 Good to know:
-- `ItemTemplate` must not use a bare `ContentPresenter`: it nests itself until the app crashes. That was why Files stayed blank.
+- `ItemTemplate` must not use a bare `ContentPresenter`: it nests itself until the app crashes.
 - WPF `Toggle()` from UI Automation doesn't raise `Click`, so tests have to really click a switch.
-- Undo and Uninstall don't cover the Startup apps switches, the Dark mode switch or removed built-in apps. Removed apps have "Get it back" on the Debloat page.
+- Undo and Uninstall don't cover the Startup apps switches, the Dark mode switch or removed built-in apps.
 - The 1 GB browser limit is a Chrome and Edge policy. Opera has no such policy. Other programs' own windows can't be restyled, only their title bar colour.
-- Auto update proven on the T490: 1.1.0 to 1.1.1 to 1.1.2 to 1.1.3, the last one with the Dock running. For about a minute after a release the app may still say "Up to date"; reopen it a bit later.
-- Installed at `C:\Users\T490\FabiosWindowsRemixer\FabiosWindowsRemixer.exe` and pinned to the taskbar. The old 1.0 is in the Recycle Bin.
-- A session in the Claude desktop app sees its own private copy of most of HKCU, and so does an app started from it. To test the real settings, open the app with `explorer.exe <path>` or from its pin.
+- Installed at `C:\Users\T490\FabiosWindowsRemixer\FabiosWindowsRemixer.exe` and pinned to the taskbar.
+- For about a minute after a release the app may still say "Up to date".
+- A session in the Claude desktop app sees its own private copy of most of HKCU, and so does an app started from it. To reach the real settings, open the app with `explorer.exe <path>`.

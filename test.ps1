@@ -18,7 +18,7 @@ function Ui($name, $type) { $r = [Windows.Automation.AutomationElement]::RootEle
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $T = [Windows.Automation.ControlType]
 function Nav($n) { $e = Ui $n $T::RadioButton; if ($e) { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { Check "page $n" $false }; Start-Sleep 2 }
 function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Sleep 1; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
-if ($env:GITHUB_REF_NAME -eq 'quick') { . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad } # a branch called quick skips the rest
+if ($env:PART -eq 'files') { . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
 Shot '00-before'; $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
 $wall0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; $dvr0 = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled
 
@@ -57,8 +57,6 @@ WinTap 0x41; Check 'Win+A opens quick settings' (Seen 'Remixer QuickPanel'); Win
 WinTap 0x45; Start-Sleep 2; Check 'Win+E opens Files' (@(Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *').Count -gt 0); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 New-Item "$k\Backup\bars" -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
 $q = Start-Process $u '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: finished' ($q.ExitCode -eq 0); Check 'uninstall: dock closed' ((Bars) -eq 0); Check 'uninstall: settings gone' (!(Test-Path $k)); Check 'uninstall: no autostart' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').FabiosWindowsRemixer); Check 'uninstall: app deleted' (!(Test-Path $u))
-. ./test-speed.ps1
-. ./test-files.ps1
 # A second account that is signed in: only the Speed page row and the sign-out itself.
 $pw = 'Rx!' + [guid]::NewGuid().ToString('N').Substring(0, 11); net user rxguest $pw /add | Out-Null; net localgroup 'Remote Desktop Users' rxguest /add | Out-Null
 Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord

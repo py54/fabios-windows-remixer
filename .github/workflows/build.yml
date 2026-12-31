@@ -6,27 +6,46 @@ on:
 permissions:
   contents: write
 jobs:
-  windows:
+  # Two halves of the tests side by side, each on its own Windows.
+  test:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, files]
     steps:
       - uses: actions/checkout@v4
       - name: Build
         shell: powershell
         run: ./build.ps1
       - name: Try it on real Windows
-        id: try
         shell: powershell
-        timeout-minutes: 14
+        timeout-minutes: 12
+        env:
+          PART: ${{ matrix.part }}
         run: ./test.ps1 *>&1 | Tee-Object result.txt; exit $LASTEXITCODE
       - name: Save the pictures
         if: always()
         shell: bash
         run: |
-          mkdir -p shots; cp result.txt shots/ || true; cd shots; git init -q -b ci-shots; git add -A
+          mkdir -p shots; cp result.txt shots/ || true; cd shots; git init -q -b ci-shots-${{ matrix.part }}; git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures from the last run"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots-${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'app'
+        with:
+          name: exe
+          path: FabiosWindowsRemixer.exe
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe
       - name: Release if the version is new
-        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,4 +53,4 @@ jobs:
           v=$(sed -n 's/.*AssemblyFileVersion("\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' Core.cs)
           gh release view "v$v" >/dev/null 2>&1 && { echo "v$v is already out"; exit 0; }
           printf '%s %s' "$v" "$(sha256sum FabiosWindowsRemixer.exe | cut -d' ' -f1)" > latest.txt
-          gh release create "v$v" FabiosWindowsRemixer.exe latest.txt --title "$v" --notes "The app installs this by itself the next time you open it."
+          gh release create "v$v" FabiosWindowsRemixer.exe latest.txt --title "$v" --notes "The app installs this by itself."

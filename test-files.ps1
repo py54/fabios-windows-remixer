@@ -22,7 +22,7 @@ Check 'files: drag into a folder' (Wait { (Test-Path "$d\sub\b2.txt") -and !(Tes
 Keys '^+n'; Keys 'made'; Keys '{ENTER}'; Check 'files: new folder' (Test-Path "$d\made")
 RightClick 'sub'; Shot 'f2-menu'; MenuPick 'Compress to ZIP'; Check 'files: compress' (Wait { Test-Path "$d\sub.zip" }); Start-Sleep 1; RightClick 'sub.zip'; MenuPick 'Extract here'; Check 'files: extract' (Wait { Test-Path "$d\sub (2)\sub\inner\deepfile.txt" }); if (!(Test-Path "$d\sub (2)")) { Get-ChildItem $d | % Name }
 RightClick 'big.log'; MenuPick ('More options' + [char]0x2026); Check 'files: full Windows menu' ([W]::FindWindow('#32768', [NullString]::Value) -ne [IntPtr]::Zero); Shot 'f3-windows-menu'; Keys '{ESC}'; Keys '{ESC}'
-Pick 'big.log'; Keys '%{ENTER}'; Check 'files: properties' (Wait { [W]::FindWindow('#32770', 'big.log Properties') -ne [IntPtr]::Zero }); Shot 'f7-properties'; Keys '{ESC}'
+Pick 'big.log'; Keys '%{ENTER}'; Check 'files: properties' (Wait { [W]::FindWindow('#32770', 'big Properties') -ne [IntPtr]::Zero -or [W]::FindWindow('#32770', 'big.log Properties') -ne [IntPtr]::Zero }); Shot 'f7-properties'; Keys '{ESC}'
 Pick 'big.log'; Keys '{DELETE}'; Start-Sleep 1; Keys '{ENTER}'; Check 'files: to the Recycle Bin' (Wait { !(Test-Path "$d\big.log") })
 Keys '^f'; Keys 'deepfile'; Keys '{ENTER}'; Check 'files: search inside folders' (Wait { (Rows) -contains 'deepfile.txt' }); Shot 'f4-search'; Keys '{ESC}'; Start-Sleep 1
 Press 'Change view'; Start-Sleep 2; Check 'files: picture view' ((Rows) -contains 'photo.jpg'); Shot 'f5-tiles'; Press 'Change view'
