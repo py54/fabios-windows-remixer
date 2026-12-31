@@ -100,34 +100,28 @@ namespace Remixer
     // A glass pop-up that closes when you click somewhere else or press Esc.
     public class Pop : Window
     {
-        protected readonly Border Glass; readonly Grid root = new Grid(); readonly TranslateTransform move; readonly double from; bool closing;
+        protected readonly Border Glass; readonly Grid root = new Grid(); bool closing;
         // True for a window that is only hidden, so it opens at once the next time.
         protected bool Stays;
         static readonly Dictionary<Type, Pop> open = new Dictionary<Type, Pop>(); static readonly Dictionary<Type, DateTime> closed = new Dictionary<Type, DateTime>();
-        protected Pop(double w, double h, bool fromTop)
+        protected Pop(double w, double h)
         {
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; Title = "Remixer " + GetType().Name; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); UseLayoutRounding = true;
-            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60); from = fromTop ? -12 : 12;
-            // A soft shadow made of rings. A real blur has to be worked out again for every frame, which made opening stutter.
+            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60);
+            // A soft shadow made of rings. A real blur is slow to draw.
             var dark = new byte[] { 34, 25, 17, 11, 6, 3 }; for (int i = 0; i < dark.Length; i++) root.Children.Add(new Border { Margin = new Thickness(14 - i * 2, 16 - i * 2, 14 - i * 2, 12 - i * 2), CornerRadius = new CornerRadius(28 + i * 2), BorderThickness = new Thickness(2.5), BorderBrush = new SolidColorBrush(Color.FromArgb(dark[i], 0, 0, 0)), IsHitTestVisible = false });
             Glass = new Border { Margin = new Thickness(16), CornerRadius = new CornerRadius(26), Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(20) };
-            root.Children.Add(Glass); root.Opacity = 0; root.RenderTransform = move = new TranslateTransform(0, from); Content = root;
+            root.Children.Add(Glass); Content = root;
             Deactivated += (s, e) => Shut(); PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Shut(); };
         }
         protected virtual void Opening() { }
         protected virtual void Hidden() { }
+        // No fade or slide: measured, that took seven times as long to be ready.
         void Enter()
         {
-            var mode = Environment.GetEnvironmentVariable("RX_POP"); if (mode == "cache" && root.CacheMode == null) root.CacheMode = new BitmapCache(Ui.Scale); if (mode == "none") { root.Opacity = 1; move.Y = 0; }
             closing = false; Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
-            if (mode == "none") return; root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(90))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         }
-        public void Shut()
-        {
-            if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow;
-            if (Environment.GetEnvironmentVariable("RX_POP") == "none") { if (Stays) { Hide(); Hidden(); } else Close(); return; }
-            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(70)); a.Completed += (s, e) => { if (!closing) return; if (Stays) { Hide(); Hidden(); } else Close(); }; root.BeginAnimation(OpacityProperty, a);
-        }
+        public void Shut() { if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; if (Stays) { Hide(); Hidden(); } else Close(); }
         public static void Toggle<T>(Func<T> make) where T : Pop
         {
             Pop p; if (open.TryGetValue(typeof(T), out p)) { p.Shut(); return; }
@@ -159,7 +153,7 @@ namespace Remixer
                 apps = l.Where(x => !string.IsNullOrEmpty(x.Name) && !x.Id.StartsWith("http")).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); if (after != null) after();
             });
         }
-        public StartMenu() : base(640, 620, false)
+        public StartMenu() : base(640, 620)
         {
             Stays = true; var d = new DockPanel(); Glass.Child = d;
             var hint = Ui.T("Search apps and settings", 15, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(18, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center;
@@ -219,7 +213,7 @@ namespace Remixer
 
     public class QuickPanel : Pop
     {
-        public QuickPanel() : base(340, 330, true)
+        public QuickPanel() : base(340, 330)
         {
             SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
             var u = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 8) }; s.Children.Add(u);
@@ -241,7 +235,7 @@ namespace Remixer
     public class CalendarPop : Pop
     {
         DateTime month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); readonly System.Windows.Controls.Primitives.UniformGrid grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 }; readonly TextBlock head = Ui.T("", 15, null, FontWeights.SemiBold);
-        public CalendarPop() : base(320, 400, true)
+        public CalendarPop() : base(320, 400)
         {
             SizeToContent = SizeToContent.Height; Height = double.NaN; Glass.VerticalAlignment = VerticalAlignment.Top; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s;
             var now = Ui.T(DateTime.Now.ToString(Bars.TimeFormat), 34, null, FontWeights.SemiBold); s.Children.Add(now); s.Children.Add(Ui.T(DateTime.Now.ToString("dddd, MMMM d"), 14, Ui.Dim));

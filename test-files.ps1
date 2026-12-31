@@ -1,5 +1,6 @@
 # The Files app, one feature at a time. Uses the helpers in test.ps1.
-$ErrorActionPreference = 'Continue'; $d = "$env:TEMP\rxfiles"; Remove-Item $d -Recurse -Force -ea 0; mkdir "$d\sub\inner", "$d\empty" -Force | Out-Null; 'a' > "$d\a.txt"; 'b' > "$d\b2.txt"; 'b' > "$d\b10.txt"; 'x' * 5000 > "$d\big.log"; 'deep' > "$d\sub\inner\deepfile.txt"; Copy-Item wall.jpg "$d\photo.jpg"
+$ErrorActionPreference = 'Continue'; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' IconsOnly 0; $d = "$env:TEMP\rxfiles"; # servers show no picture previews by default
+ Remove-Item $d -Recurse -Force -ea 0; mkdir "$d\sub\inner", "$d\empty" -Force | Out-Null; 'a' > "$d\a.txt"; 'b' > "$d\b2.txt"; 'b' > "$d\b10.txt"; 'x' * 5000 > "$d\big.log"; 'deep' > "$d\sub\inner\deepfile.txt"; Copy-Item wall.jpg "$d\photo.jpg"
 $auto = [Windows.Automation.AutomationElement]; function Prop($p, $v) { New-Object Windows.Automation.PropertyCondition $p, $v }
 function Win { $f = Get-Process FabiosWindowsRemixer -ea 0 | ? MainWindowTitle -like 'Files - *' | select -First 1; if ($f) { $auto::FromHandle($f.MainWindowHandle) } }
 function Rows { $w = Win; if (!$w) { return }; @($w.FindAll('Descendants', (Prop $auto::ControlTypeProperty $T::ListItem)) | % { $_.Current.Name }) }
@@ -12,7 +13,7 @@ function Wait($test) { for ($i = 0; $i -lt 20; $i++) { if (& $test) { return $tr
 Start-Process $exe '--files', $d; Check 'files: opens the folder' (Wait { (Rows).Count -eq 7 }); "rows: $((Rows) -join ', ')"; Check 'files: folders first, b2 before b10' (((Rows) -join '|') -eq 'empty|sub|a.txt|b2.txt|b10.txt|big.log|photo.jpg'); Shot 'f1-list'
 'n' > "$d\new.txt"; Check 'files: shows a new file by itself' (Wait { (Rows) -contains 'new.txt' }); Remove-Item "$d\new.txt"
 Press 'Sort by size'; Check 'files: sort by size' ((Rows)[2] -eq 'photo.jpg'); Press 'Sort by name'
-Pick 'a.txt'; Keys '{F2}'; Keys 'renamed'; Keys '{ENTER}'; Check 'files: rename' (Test-Path "$d\renamed.txt"); Keys '^z'; Check 'files: undo rename' (Wait { Test-Path "$d\a.txt" })
+Pick 'a.txt'; Keys '{F2}'; Keys 'renamed'; Keys '{ENTER}'; Check 'files: rename' (Wait { (Test-Path "$d\renamed.txt") -and !(Test-Path "$d\a.txt") }); Start-Sleep 1; Keys '^z'; Check 'files: undo rename' (Wait { Test-Path "$d\a.txt" })
 Pick 'a.txt'; Keys '^c'; Keys '^v'; Check 'files: copy and paste' (Wait { (Get-ChildItem $d -Filter 'a - Copy*').Count -eq 1 })
 Pick 'a.txt'; Keys '^x'; Pick 'empty'; Keys '{ENTER}'; Keys '^v'; Check 'files: cut and paste' (Wait { (Test-Path "$d\empty\a.txt") -and !(Test-Path "$d\a.txt") }); Keys '^z'; Check 'files: undo move' (Wait { Test-Path "$d\a.txt" }); Keys '{BACKSPACE}'; Start-Sleep 1
 # drag b2.txt onto the folder "sub"
@@ -20,8 +21,8 @@ $a = Ui 'b2.txt' $T::ListItem; $b2 = Ui 'sub' $T::ListItem; if ($a -and $b2) { $
 Check 'files: drag into a folder' (Wait { (Test-Path "$d\sub\b2.txt") -and !(Test-Path "$d\b2.txt") }); Keys '^z'; Check 'files: undo drag' (Wait { Test-Path "$d\b2.txt" })
 Keys '^+n'; Keys 'made'; Keys '{ENTER}'; Check 'files: new folder' (Test-Path "$d\made")
 RightClick 'sub'; Shot 'f2-menu'; MenuPick 'Compress to ZIP'; Check 'files: compress' (Wait { Test-Path "$d\sub.zip" }); Start-Sleep 1; RightClick 'sub.zip'; MenuPick 'Extract here'; Check 'files: extract' (Wait { Test-Path "$d\sub (2)\sub\inner\deepfile.txt" }); if (!(Test-Path "$d\sub (2)")) { Get-ChildItem $d | % Name }
-RightClick 'big.log'; MenuPick 'More options*'; Check 'files: full Windows menu' ([W]::FindWindow('#32768', [NullString]::Value) -ne [IntPtr]::Zero); Shot 'f3-windows-menu'; Keys '{ESC}'; Keys '{ESC}'
-Pick 'big.log'; Keys '%{ENTER}'; Check 'files: properties' ($null -ne (Ui 'big.log Properties' $T::Window)); Keys '{ESC}'
+RightClick 'big.log'; MenuPick ('More options' + [char]0x2026); Check 'files: full Windows menu' ([W]::FindWindow('#32768', [NullString]::Value) -ne [IntPtr]::Zero); Shot 'f3-windows-menu'; Keys '{ESC}'; Keys '{ESC}'
+Pick 'big.log'; Keys '%{ENTER}'; Check 'files: properties' (Wait { [W]::FindWindow('#32770', 'big.log Properties') -ne [IntPtr]::Zero }); Shot 'f7-properties'; Keys '{ESC}'
 Pick 'big.log'; Keys '{DELETE}'; Start-Sleep 1; Keys '{ENTER}'; Check 'files: to the Recycle Bin' (Wait { !(Test-Path "$d\big.log") })
 Keys '^f'; Keys 'deepfile'; Keys '{ENTER}'; Check 'files: search inside folders' (Wait { (Rows) -contains 'deepfile.txt' }); Shot 'f4-search'; Keys '{ESC}'; Start-Sleep 1
 Press 'Change view'; Start-Sleep 2; Check 'files: picture view' ((Rows) -contains 'photo.jpg'); Shot 'f5-tiles'; Press 'Change view'
