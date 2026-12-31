@@ -46,6 +46,14 @@ Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 $u = "$env:TEMP\rx\FabiosWindowsRemixer.exe"; mkdir "$env:TEMP\rx" -Force | Out-Null; Copy-Item $exe $u -Force
 Start-Process $u '--bars'; Start-Sleep 5; Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars' | % { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 3
 Check 'dock killed: taskbar restored' ($null -eq (Get-ItemProperty $k -ea 0).TaskbarState); if ($tray -ne 0) { Check 'dock killed: taskbar visible' ([W]::IsWindowVisible($tray) -and !([W]::GetWindowLong($tray, -20) -band 0x80000)) }
+# The Windows key. The app ignores fake key presses, so this uses a copy that accepts ours.
+$v = "$env:TEMP\rxkey"; mkdir $v -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $v; $src = [IO.File]::ReadAllText("$v\Shell.cs"); $new = $src.Replace('if ((flags & 0x10) != 0) return', 'if ((flags & 0x10) != 0 && (long)Marshal.ReadIntPtr(l, 16) != 0x7E57) return'); Check 'key test copy made' ($src -ne $new)
+[IO.File]::WriteAllText("$v\Shell.cs", $new); Push-Location $v; ./build.ps1; Pop-Location; $x = [IntPtr]0x7E57; Start-Process "$v\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 6
+function WinTap($c = 0) { [W]::keybd_event(0x5B, 0, 0, $x); if ($c) { [W]::keybd_event($c, 0, 0, $x); [W]::keybd_event($c, 0, 2, $x) }; [W]::keybd_event(0x5B, 0, 2, $x); Start-Sleep 3 }
+function Seen($t) { [W]::FindWindow([NullString]::Value, $t) -ne [IntPtr]::Zero }
+WinTap; Check 'Windows key opens Start' (Seen 'Remixer StartMenu'); Shot '17-winkey'; [Windows.Forms.SendKeys]::SendWait('edge'); Start-Sleep 2; Shot '18-search'; WinTap; Check 'Windows key closes Start' (!(Seen 'Remixer StartMenu'))
+WinTap 0x41; Check 'Win+A opens quick settings' (Seen 'Remixer QuickPanel'); WinTap 0x53; Check 'Win+S opens search' (Seen 'Remixer StartMenu'); [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+WinTap 0x45; Start-Sleep 2; Check 'Win+E opens Files' (@(Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *').Count -gt 0); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 New-Item "$k\Backup\bars" -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
 $q = Start-Process $u '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: finished' ($q.ExitCode -eq 0); Check 'uninstall: dock closed' ((Bars) -eq 0); Check 'uninstall: settings gone' (!(Test-Path $k)); Check 'uninstall: no autostart' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').FabiosWindowsRemixer); Check 'uninstall: app deleted' (!(Test-Path $u))
 "$script:bad failed"; exit $script:bad

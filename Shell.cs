@@ -154,7 +154,7 @@ namespace Remixer
         Button Tile(AppItem a)
         {
             var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, 64, 4);
-            var s = new StackPanel { Width = 86 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
+            var s = new StackPanel { Width = 82 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
             var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a); return b;
         }
         void Section(string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, body.Children.Count == 0 ? 0 : 12, 0, 4); body.Children.Add(h); var w = new WrapPanel(); foreach (var a in l) w.Children.Add(Tile(a)); body.Children.Add(w); }

@@ -7,6 +7,8 @@ One small Windows 11 app (C# 5, WPF, .NET Framework 4.8, no packages) that speed
 2. GitHub Actions (`build.yml`) builds it on Windows, runs it, and publishes a release with `FabiosWindowsRemixer.exe` and `latest.txt` (version and SHA-256).
 3. The installed app checks `latest.txt` when it opens, shows "Downloading update…", swaps its own file in place and restarts.
 
+Versions are major.minor.bugfix: fixes raise the last number, new features the middle one, a redesign or breaking change the first.
+
 No version bump means no release. Screenshots from the last run on real Windows are on the `ci-shots` branch.
 
 ## Files
@@ -14,12 +16,15 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - `Main.cs`: entry point, colours and control styles (`Ui`), the main window.
 - `Bars.cs`: `--bars` process with the Dock and top bar.
 - `Shell.cs`: style options (`Opt`), Start menu, quick settings, calendar, Windows key hook.
+- `Icons.cs`: the one icon set (`Glyph`, 24 px grid, same rounded line) and the animated Windows logo (`WinLogo`).
 - `Files.cs`: `--files` window, plus the shared window frame.
 - `Update.cs`: the updater.
 
 ## What Fabio wants
 - Everything off until he turns it on. Switches act at once and can be undone.
-- Smooth, polished glass bubble look with normal Windows minimise, maximise and close buttons. Simple and not confusing.
+- Calm, Apple-like look: System Settings style sidebar with coloured icon tiles, soft glass cards, segmented controls, system-blue default. Simple and not confusing.
+- Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
+- Idle memory (Dock plus guard) under 20 MB and the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and the Dock draws without the graphics chip.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
 - Must stay pinnable to the taskbar: keep the same file path and don't set an app ID.
 - Uninstall must put the whole PC back to normal. Never leave the taskbar hidden, even after a crash.
@@ -32,12 +37,14 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
 ## Where things stand (31 Dec 2026)
-1.1.0 builds with csc.exe without errors. It is **not pushed or released yet**. See `LASTWORKDONE.md` for the next steps.
+Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window about 8 MB.
 
-Seen working on Fabio's T490 (1920x1080): the upgrade from 1.0, main window (Speed page), Dock, top bar, calendar, quick settings (both sliders showed a value, moving them was not tried). The taskbar never showed during 80 stops along the bottom edge.
+`test.ps1` runs on GitHub's machine for every push and covers: switches on and off, admin switches, removing a built-in app, Dock, taskbar at the bottom edge, Files, Start and search, Windows key, Win+A, Win+S, Win+E, Undo, the Dock being killed, and Uninstall. Read `result.txt` and the pictures on the `ci-shots` branch.
 
-Written and built, never run: `--uninstall [--quiet]` (undoes every tweak, removes the settings, deletes the exe), the entry in Windows "Installed apps", `--guard <pid>` (gives the taskbar back if the Dock is killed), the drawn Windows logo on Start, names on the top bar buttons.
+Checked by hand on the T490: every page, Dock, Start, search, quick settings, calendar, Files, moving the volume and brightness sliders, power mode on and off.
 
-Not seen working yet: Start menu, app search, Windows key, Win+E, Win+S, Win+A, Files app, moving the sliders, power mode, switches and Undo, the whole update path, `test.ps1`, the GitHub workflow.
-
-Undo and Uninstall don't cover the Startup apps switches or the Dark mode switch. Those are plain Windows settings with no saved old value.
+Good to know:
+- `ItemTemplate` must not use a bare `ContentPresenter`: it nests itself until the app crashes. That was why Files stayed blank.
+- WPF `Toggle()` from UI Automation doesn't raise `Click`, so tests have to really click a switch.
+- Undo and Uninstall don't cover the Startup apps switches, the Dark mode switch or removed built-in apps. Removed apps have "Get it back" on the Debloat page.
+- The 1 GB browser limit is a Chrome and Edge policy. Opera has no such policy. Other programs' own windows can't be restyled, only their title bar colour.

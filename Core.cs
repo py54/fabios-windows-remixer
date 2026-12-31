@@ -13,9 +13,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Fabio's Windows Remixer")]
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
-[assembly: AssemblyDescription("Speeds up Windows 11 and gives it a Mac-style look")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace Remixer
 {
@@ -334,7 +334,8 @@ namespace Remixer
                 }
                 catch { note = on.Concat(off).All(t => t.Admin) && startup.All(s => s.Admin) ? "Nothing changed. Windows needs your OK on the admin prompt." : "Done, except the admin ones, which need your OK on the prompt."; }
             }
-            Native.Broadcast("ImmersiveColorSet"); Native.Broadcast("TraySettings"); Native.Broadcast("Policy");
+            // Every open window has to answer, and slow ones take seconds, so the switch doesn't wait. Not a background thread: an uninstall must finish it.
+            new Thread(() => { Native.Broadcast("ImmersiveColorSet"); Native.Broadcast("TraySettings"); Native.Broadcast("Policy"); }).Start();
             if (bad > 0) failed.Add(bad + " admin");
             if (failed.Count > 0) return "Everything is done except: " + string.Join(", ", failed) + (note != null ? ", and the admin changes" : "") + ".";
             return note;
