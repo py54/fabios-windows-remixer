@@ -266,11 +266,11 @@ namespace Remixer
         }
         void DisplayPage()
         {
-            var g = Group(); Slide(g, "Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v); var now = Pc.Screen; var all = Pc.Screens(); Func<int, int, string> name = (w, h) => w + " \u00d7 " + h;
+            var now = Pc.Screen; var all = Pc.Screens(); Func<int, int, string> name = (w, h) => w + " \u00d7 " + h;
             var sizes = all.GroupBy(m => name(m[0], m[1])).OrderByDescending(x => x.First()[0] * x.First()[1]).ToList(); var rates = all.Where(m => m[0] == now[0] && m[1] == now[1]).Select(m => m[2]).Distinct().OrderByDescending(x => x).ToList();
-            g = Group(); Kit.Row(g, "Resolution", "The biggest one is usually the sharpest.", Kit.Choose("Resolution", name(now[0], now[1]), sizes.Select(x => x.Key), t => { var m = sizes.First(x => x.Key == t).OrderByDescending(x => x[2]).First(); Try(m[0], m[1], m[2]); }));
+            var g = Group(); Kit.Row(g, "Resolution", "The biggest one is usually the sharpest.", Kit.Choose("Resolution", name(now[0], now[1]), sizes.Select(x => x.Key), t => { var m = sizes.First(x => x.Key == t).OrderByDescending(x => x[2]).First(); Try(m[0], m[1], m[2]); }));
             Kit.Row(g, "Refresh rate", "Higher looks smoother and uses more battery.", Kit.Choose("Refresh rate", now[2] + " Hz", rates.Select(r => r + " Hz"), t => Try(now[0], now[1], int.Parse(t.Split(' ')[0]))));
-            Kit.Row(g, "Text and app size", Math.Round(Ui.Scale * 100) + "% now", Kit.Small("Open in Windows", "Open text and app size", () => Core.Open("ms-settings:display"))); Rest("Night light", "ms-settings:nightlight", "Second screen", "ms-settings:display", "Graphics for each app", "ms-settings:display-advancedgraphics");
+            Kit.Row(g, "Text and app size", Math.Round(Ui.Scale * 100) + "% now", Kit.Small("Open in Windows", "Open text and app size", () => Core.Open("ms-settings:display"))); Slide(g, "Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v); Rest("Night light", "ms-settings:nightlight", "Second screen", "ms-settings:display", "Graphics for each app", "ms-settings:display-advancedgraphics");
         }
         // If the picture goes black you can't press anything, so the old one comes back by itself.
         void Try(int w, int h, int hz)

@@ -177,6 +177,8 @@ namespace Remixer
         }
     }
 
+    // A Grid that screen readers can see.
+    public class DockCell : Grid { protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new System.Windows.Automation.Peers.FrameworkElementAutomationPeer(this); } }
     public class DockItem
     {
         public string Name, Launch, Match; public bool Pinned, Custom; public Action Click;
@@ -287,7 +289,7 @@ namespace Remixer
             }
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality); icon.Width = icon.Height = Unit; i.Icon = icon;
             var s = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom }; s.Children.Add(icon); s.Children.Add(i.Dot = new Ellipse { Width = 4, Height = 4, Fill = Ui.Text, Margin = new Thickness(0, 4, 0, 0), Opacity = 0 });
-            i.Cell = new Grid { Width = Unit + Gap, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) }; i.Cell.Children.Add(s); System.Windows.Automation.AutomationProperties.SetName(i.Cell, i.Name);
+            i.Cell = new DockCell { Width = Unit + Gap, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) }; i.Cell.Children.Add(s); System.Windows.Automation.AutomationProperties.SetName(i.Cell, i.Name);
             i.Cell.MouseLeftButtonUp += (o, e) => { if (i.Click != null) i.Click(); else Activate(i); };
             i.Cell.MouseRightButtonUp += (o, e) =>
             {
