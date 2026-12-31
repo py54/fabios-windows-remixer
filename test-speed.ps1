@@ -20,19 +20,19 @@ $old = "$env:TEMP\rxold"; mkdir $old -Force | Out-Null; Invoke-WebRequest 'https
 $was = StartSpeed "$old\FabiosWindowsRemixer.exe" 'released'
 $now = StartSpeed $exe 'new'; Check "Start is quick ($now ms, released version $was ms)" ($now -gt 0 -and $now -le 200)
 $cold = StartSpeed $exe 'rested' $true; Check "Start is quick after the Dock gave its memory back ($cold ms)" ($cold -gt 0 -and $cold -le 250)
-# Scrolling 3000 files and moving over the Dock: how much processor time it costs, next to the released version. The same run varies by about 20%, so the limit is 30%.
+# Scrolling 3000 files and moving over the Dock: how much processor time it costs, next to the released version. The limit is 30%.
 $many = "$env:TEMP\rxmany"; mkdir $many -Force | Out-Null; 1..3000 | % { [IO.File]::WriteAllText("$many\file$_.txt", 'x') }
 function Used($p, $act) { $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; & $act; Start-Sleep 1; $p.Refresh(); [int]($p.TotalProcessorTime.TotalMilliseconds - $c) }
 function Scroll($file) {
     $p = Start-Process $file '--files', $many -PassThru; Start-Sleep 5; $p.Refresh(); $r = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).Current.BoundingRectangle; [W]::SetCursorPos([int]($r.X + $r.Width * 0.6), [int]($r.Y + $r.Height * 0.6)) | Out-Null; Start-Sleep 1
     $n = 1..3 | % { Used $p { 1..60 | % { [W]::mouse_event(0x800, 0, 0, $(if ($_ -le 40) { [uint32]4294967176 } else { [uint32]120 }), 0); Start-Sleep -m 40 } } }; $p.Refresh()
-    Write-Host "COST scroll $(Split-Path (Split-Path $file) -Leaf): $n ms, memory $([int]($p.PrivateMemorySize64 / 1MB)) MB"; Stop-Process -Id $p.Id -Force; ($n | sort)[1]
+    Write-Host "COST scroll $(Split-Path (Split-Path $file) -Leaf): $n ms, memory $([int]($p.PrivateMemorySize64 / 1MB)) MB"; Stop-Process -Id $p.Id -Force; $n
 }
 function DockMove($file) {
     Start-Process $file '--bars'; Start-Sleep 9; $p = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').ProcessId; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $n = 1..3 | % { Used $p { 1..160 | % { [W]::SetCursorPos([int]($b.Width / 2 + 120 * [math]::Sin($_ / 8)), $b.Height - 40) | Out-Null; Start-Sleep -m 20 } } }
     if ($file -eq $exe) { Shot "s-dock" | Out-Null }; Write-Host "COST dock $(Split-Path (Split-Path $file) -Leaf): $n ms"; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2; $n
 }
-$a = Scroll "$old\FabiosWindowsRemixer.exe"; $c = Scroll $exe; Check "scrolling is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3)
 # Old and new in turns, because one start can differ by 40% from the next.
+$o = @(Scroll "$old\FabiosWindowsRemixer.exe"); $w = @(Scroll $exe) + @(Scroll $exe); $o += @(Scroll "$old\FabiosWindowsRemixer.exe"); $a = [int]($o | measure -Average).Average; $c = [int]($w | measure -Average).Average; "scroll samples: old $($o.Count), new $($w.Count)"; Check "scrolling is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3)
 $o = @(DockMove "$old\FabiosWindowsRemixer.exe"); $w = @(DockMove $exe) + @(DockMove $exe); $o += @(DockMove "$old\FabiosWindowsRemixer.exe"); $a = [int]($o | measure -Average).Average; $c = [int]($w | measure -Average).Average; "dock samples: old $($o.Count), new $($w.Count)"; Check "Dock is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3); Remove-Item $many -Recurse -Force
