@@ -175,7 +175,7 @@ namespace Remixer
             fg.Children.Add(status = Ui.T("", 13, Ui.Dim)); status.VerticalAlignment = VerticalAlignment.Center; status.Margin = new Thickness(0, 0, 16, 0);
             go.Click += (s, e) => { if (commit != null) commit(); };
             Grid.SetColumn(caps, 1); root.Children.Add(caps); shell.Children.Add(root); Content = shell;
-            Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Offline ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else GetUpdate(found); }))); };
+            Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else GetUpdate(found); }))); };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); }; timer.Start(); Tick();
             StateChanged += (s, e) => { if (WindowState == WindowState.Minimized) Ui.Rest(1); }; Deactivated += (s, e) => Ui.Rest(3);
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;

@@ -23,18 +23,17 @@ namespace Remixer
             var a = r.GetResponse(); size = a.ContentLength; return a.GetResponseStream();
         }
 
-        public static bool Offline;
-        // Null means up to date, or no internet (then Offline is true).
+        public static bool Failed;
+        // Null means up to date, or that the check failed three times (then Failed is true).
         public static Info Check()
         {
-            try
+            for (int i = 0; ; i++) try
             {
                 long n; string s; using (var r = new StreamReader(Get(Root + "latest/download/latest.txt", 6000, out n))) s = r.ReadToEnd();
-                var p = s.Trim().Split(' '); var v = new Version(p[0]);
+                Failed = false; var p = s.Trim().Split(' '); var v = new Version(p[0]);
                 return p.Length == 2 && p[1].Length == 64 && v > Current ? new Info { Version = v, Hash = p[1] } : null;
             }
-            catch (WebException e) { Offline = e.Response == null; return null; }
-            catch { return null; }
+            catch { if (i == 2) { Failed = true; return null; } Thread.Sleep(3000); }
         }
 
         public static void Install(Info i, Action<double> progress)
