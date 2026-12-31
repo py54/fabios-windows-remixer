@@ -17,7 +17,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - `Bars.cs`: `--bars` process with the Dock and top bar.
 - `Shell.cs`: style options (`Opt`), Start menu, quick settings, calendar, Windows key hook.
 - `Icons.cs`: the one icon set (`Glyph`, 24 px grid, same rounded line) and the animated Windows logo (`WinLogo`).
-- `test.ps1` with `test-speed.ps1` `test-full.ps1` and `test-files.ps1`: the tests. GitHub runs them in parts side by side (`PART`: app, keys, update, files, settings, tasks, desk, dock; see `build.yml`).
+- `test.ps1` with `test-speed.ps1` `test-full.ps1` and `test-files.ps1`: the tests. GitHub runs them in parts side by side (`PART`: app, keys, update, files, settings, tasks, desk, dock, menu, start; see `build.yml`).
 - `Settings.cs`: our own Settings app (`--settings=wifi`, `about` and so on; keys in `SettingsWindow.Keys`) and `Kit`, the rows and buttons every window shares. `Connect.cs`: Wi-Fi, Bluetooth and the Wi-Fi pop-up. `test-settings.ps1` tests both.
 - `Desk.cs`: Tidy desktop, the fixed grid for the icons of the real Windows desktop.
 - `Files.cs`: `--files` window, plus the shared window frame.
@@ -39,11 +39,11 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.4.0)
+## Where things stand (31 Dec 2026, version 1.5.0)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
-- The Dock checks for updates 2 minutes after it starts and every 3 hours, and asks before it installs one. Not during full-screen games or while the main window is open.
+- The Dock checks for updates 2 minutes after it starts and every 30 minutes, and asks before it installs one. Not during full-screen games. While the main window is open, that window checks every 5 minutes instead.
 - Full screen: a Windows event tells the Dock at once that another window is in front, so it leaves and returns in under 50 ms. A maximised window with a title bar is not full screen. An update waits until no window fills the screen.
 - Tried and dropped, measured on GitHub: drawing with the graphics chip (slower there, never tried on a real one), reusing file rows, rougher Dock icons while moving.
 - The app never touches Roblox (no reading, changing or closing of the game by itself), so there is nothing to get banned for. Keep it that way.
@@ -52,13 +52,15 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Tidy desktop (1.4.0) lays out Windows' own desktop icons (8 x 4, 12 x 6 or 16 x 8), it is not a window of ours: nothing breaks and it costs no memory. Cells are kept per size in `HKCU\Software\FabiosWindowsRemixer\Desktop\<columns>`. The Dock puts them back after a screen change and reads them when you leave the desktop.
 - Task Manager is page 2 of the main window. It reads everything with one call (`Native.Processes`). Ctrl+Shift+Esc opens it, except during full-screen games, where Windows' own opens.
 - Pages for `--page=`: 0 Speed, 1 Startup apps, 2 Task Manager, 3 Settings (opens the Settings window), 4 Customize, 5 Undo, 6 Debloat.
+- Desktop menu (1.5.0): a mouse hook that only exists while the pointer is over the desktop. Shift, or "More options", gives the one from Windows. "Remove from desktop" moves files to `FabiosWindowsRemixer\Off the desktop` in the user folder and hides the Recycle Bin and the like the way Windows does; Customize lists them with "Put back". Undo everything and Uninstall put them back too.
+- Start with Windows: the Run key has `--bars --boot`; `--boot` shows the loading screen (`Boot` in `Bars.cs`, at most 12 seconds). Windows' own wait for startup apps (`Explorer\Serialize`) is set to 0 and restored when it is turned off.
+- Nothing stays under the top bar: `KeepBelow` moves such a window down. Not maximised or full-screen windows, and never Roblox.
 - Dock order: `DockOrder` in the app's key.
 - Settings changes what Windows lets a normal user change; the rest is under "Only in Windows itself". These are the user's own choices, so Undo doesn't cover them.
 - Never tried for real: joining a new Wi-Fi network, adding a Bluetooth device, uninstalling from the Apps page. GitHub's machine has no Wi-Fi or Bluetooth.
 
 - The Dock slides away when a window lies over it, and then its icons are 200 below the screen. The tests first move GitHub's own window out of its way (`test.ps1`), or clicks miss at random.
 - Dock icons reach down to the last pixel of the screen, so clicks at the edge hit them.
-- The update check runs 2 minutes after the start and every 3 hours, or again after 10 minutes without internet.
 
 Always test on GitHub, never on Fabio's PC. Pictures and `result.txt` are on the `ci-shots-<part>` branches. To test without releasing, push a branch and start the workflow by hand; only `main` releases.
 
