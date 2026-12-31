@@ -229,7 +229,6 @@ namespace Remixer
                 if (n++ == si) x += 13; double c = x + (Unit + Gap) / 2, d = Math.Abs(mouse - c); x += Unit + Gap;
                 i.Target = mouse < 0 || d > 120 ? 1 : 1 + Grow * (Math.Cos(d / 120 * Math.PI) + 1) / 2; if (i.Cell.IsMouseOver && mouse >= 0) hot = i;
             }
-            if (!moving && (Environment.GetEnvironmentVariable("RX_T") ?? "").Contains("dlow")) foreach (var i in items) RenderOptions.SetBitmapScalingMode(i.Icon, BitmapScalingMode.LowQuality);
             if (!moving) { moving = true; CompositionTarget.Rendering += Step; }
         }
         void Step(object s, EventArgs e)
@@ -238,7 +237,7 @@ namespace Remixer
             foreach (var i in items) { double d = i.Target - i.Size; if (Math.Abs(d) < 0.004) i.Size = i.Target; else { i.Size += d * 0.35; more = true; } i.Icon.Width = i.Icon.Height = Unit * i.Size; i.Cell.Width = Unit * i.Size + Gap; }
             if (hot != null) { labelText.Text = hot.Name; label.Visibility = Visibility.Visible; label.Measure(new Size(400, 60)); var p = hot.Cell.TranslatePoint(new Point(hot.Cell.ActualWidth / 2, 0), over); Canvas.SetLeft(label, Math.Max(0, Math.Min(Width - label.DesiredSize.Width, p.X - label.DesiredSize.Width / 2))); Canvas.SetTop(label, p.Y - 36); }
             else label.Visibility = Visibility.Collapsed;
-            if (!more) { foreach (var i in items) RenderOptions.SetBitmapScalingMode(i.Icon, BitmapScalingMode.HighQuality); moving = false; CompositionTarget.Rendering -= Step; }
+            if (!more) { moving = false; CompositionTarget.Rendering -= Step; }
         }
 
         static string PinDir { get { return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"); } }

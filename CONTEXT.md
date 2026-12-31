@@ -17,7 +17,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - `Bars.cs`: `--bars` process with the Dock and top bar.
 - `Shell.cs`: style options (`Opt`), Start menu, quick settings, calendar, Windows key hook.
 - `Icons.cs`: the one icon set (`Glyph`, 24 px grid, same rounded line) and the animated Windows logo (`WinLogo`).
-- `test.ps1` with `test-speed.ps1` and `test-files.ps1`: the tests. GitHub runs them in two halves (`PART` = app or files) side by side.
+- `test.ps1` with `test-speed.ps1` `test-full.ps1` and `test-files.ps1`: the tests. GitHub runs them in two halves (`PART` = app or files) side by side.
 - `Files.cs`: `--files` window, plus the shared window frame.
 - `Update.cs`: the updater.
 
@@ -37,11 +37,14 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.2.1)
+## Where things stand (31 Dec 2026, version 1.2.2)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
 - The Dock checks for updates 2 minutes after it starts and every 3 hours, and restarts itself. Not during full-screen games or while the main window is open.
+- Full screen: a Windows event tells the Dock at once that another window is in front, so it leaves and returns in under 50 ms. A maximised window with a title bar is not full screen. An update waits until no window fills the screen.
+- Tried and dropped, measured on GitHub: drawing with the graphics chip (slower there, never tried on a real one), reusing file rows, rougher Dock icons while moving.
+- The app never touches Roblox (no reading, changing or closing of the game by itself), so there is nothing to get banned for. Keep it that way.
 
 Always test on GitHub, never on Fabio's PC. Pictures and `result.txt` are on the `ci-shots-app` and `ci-shots-files` branches. To test without releasing, push a branch and start the workflow by hand; only `main` releases.
 
