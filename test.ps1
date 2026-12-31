@@ -9,6 +9,7 @@ public static class W {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int i); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r);
 }
 "@
+Get-Process 'SystemProperties*' -ea 0 | Stop-Process -Force # GitHub's Windows sometimes opens with a message about its paging file, on top of everything
 [W]::SetProcessDPIAware() | Out-Null; mkdir shots -Force | Out-Null; $script:bad = 0; $exe = (Resolve-Path FabiosWindowsRemixer.exe).Path; $k = 'HKCU:\Software\FabiosWindowsRemixer'
 function Shot($n) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); try { $g.CopyFromScreen(0, 0, 0, 0, $i.Size) } catch { "shot failed: $_" }; $i.Save("$pwd\shots\$n.png"); "$n $($b.Width)x$($b.Height)" }
 function Check($n, $ok) { if ($ok) { "PASS $n" } else { "FAIL $n"; $script:bad++ } }
@@ -16,6 +17,7 @@ function Click($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -m 30
 function Bars { @(Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').Count }
 function Ui($name, $type) { $r = [Windows.Automation.AutomationElement]::RootElement; $c = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $name)), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)); for ($i = 0; $i -lt 20; $i++) { $e = $r.FindFirst('Descendants', $c); if ($e) { return $e }; Start-Sleep -m 300 } }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $T = [Windows.Automation.ControlType]
+function Seen($t) { $h = [W]::FindWindow([NullString]::Value, $t); $h -ne [IntPtr]::Zero -and [W]::IsWindowVisible($h) } # Start stays in memory, hidden
 function Nav($n) { $e = Ui $n $T::RadioButton; if ($e) { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { Check "page $n" $false }; Start-Sleep 2 }
 function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Sleep 1; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
 # GitHub's own window sometimes lies over the Dock, and then the Dock rightly slides away.
@@ -58,12 +60,11 @@ Check 'dock killed: taskbar restored' ($null -eq (Get-ItemProperty $k -ea 0).Tas
 $v = "$env:TEMP\rxkey"; mkdir $v -Force | Out-Null; Copy-Item *.cs, build.ps1, logo.*, wall.jpg $v; $src = [IO.File]::ReadAllText("$v\Shell.cs"); $new = $src.Replace('if ((flags & 0x10) != 0) return', 'if ((flags & 0x10) != 0 && (long)Marshal.ReadIntPtr(l, 16) != 0x7E57) return'); Check 'key test copy made' ($src -ne $new)
 [IO.File]::WriteAllText("$v\Shell.cs", $new); Push-Location $v; ./build.ps1; Pop-Location; $x = [IntPtr]0x7E57; Start-Process "$v\FabiosWindowsRemixer.exe" '--bars'; Start-Sleep 6
 function WinTap($c = 0) { [W]::keybd_event(0x5B, 0, 0, $x); if ($c) { [W]::keybd_event($c, 0, 0, $x); [W]::keybd_event($c, 0, 2, $x) }; [W]::keybd_event(0x5B, 0, 2, $x); Start-Sleep 3 }
-function Seen($t) { $h = [W]::FindWindow([NullString]::Value, $t); $h -ne [IntPtr]::Zero -and [W]::IsWindowVisible($h) } # Start stays in memory, hidden
 WinTap; Check 'Windows key opens Start' (Seen 'Remixer StartMenu'); Shot '17-winkey'; [Windows.Forms.SendKeys]::SendWait('edge'); Start-Sleep 2; Shot '18-search'; WinTap; Check 'Windows key closes Start' (!(Seen 'Remixer StartMenu'))
 WinTap 0x41; Check 'Win+A opens quick settings' (Seen 'Remixer QuickPanel'); WinTap 0x53; Check 'Win+S opens search' (Seen 'Remixer StartMenu'); [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 WinTap 0x49; Start-Sleep 2; Check 'Win+I opens our Settings' (Seen 'System Settings')
 WinTap 0x45; Start-Sleep 2; Check 'Win+E opens Files' (@(Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *').Count -gt 0); Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
-New-Item "$k\Backup\bars" -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
+New-Item "$k\Backup\bars" -Force | Out-Null; if (!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run')) { New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Force | Out-Null }; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' FabiosWindowsRemixer x; Start-Process $u '--bars'; Start-Sleep 5
 $q = Start-Process $u '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: finished' ($q.ExitCode -eq 0); Check 'uninstall: dock closed' ((Bars) -eq 0); Check 'uninstall: settings gone' (!(Test-Path $k)); Check 'uninstall: no autostart' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').FabiosWindowsRemixer); Check 'uninstall: app deleted' (!(Test-Path $u))
 }
 if ($env:PART -eq 'update') {

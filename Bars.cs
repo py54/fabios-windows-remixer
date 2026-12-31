@@ -102,8 +102,8 @@ namespace Remixer
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
             if (nowFull != full) { full = nowFull; keys.Set(!full); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
             if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
-            // Where you dragged your desktop icons is read when you leave the desktop, and now and then while you are on it.
-            bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if (was && !onDesk || onDesk && tick % 50 == 49) Icons.Run(Desk.Save);
+            // On the desktop, and as you leave it: an icon you dropped goes into its cell. Not while a mouse button is down.
+            bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if ((was && !onDesk || onDesk && tick % 7 == 3) && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) Icons.Run(() => { if (Desk.On) Desk.Lay(false); });
             if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.

@@ -18,8 +18,6 @@ namespace Remixer
         interface IProvider { [PreserveSig] int QueryService(ref Guid service, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
         [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IBrowser { void A(); void B(); void C(); void D(); void E(); void F(); void G(); void H(); void I(); void J(); void K(); void L(); [PreserveSig] int QueryActiveShellView([MarshalAs(UnmanagedType.IUnknown)] out object view); }
-        [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IShellView { [PreserveSig] int GetWindow(out IntPtr h); }
         [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IItem { void A(); void B(); [PreserveSig] int GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name); }
         // IFolderView2
@@ -31,15 +29,18 @@ namespace Remixer
             void O(); void P(); void Q(); void R(); void S(); void T(); void U(); [PreserveSig] int SetCurrentFolderFlags(uint mask, uint flags); [PreserveSig] int GetCurrentFolderFlags(out uint flags);
             void X(); void Y(); void Z(); [PreserveSig] int GetItem(int i, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); void A2(); void B2(); void C2(); void D2(); void E2(); [PreserveSig] int SetViewModeAndIconSize(int mode, int size); [PreserveSig] int GetViewModeAndIconSize(out int mode, out int size);
         }
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
-        [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr r);
         [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool WorkArea(int a, int b, out Native.RECT r, int f);
 
         const string Cells = Core.AppKey + "\\Desktop";
         const uint AutoArrange = 1, Snap = 4;
-        static readonly object gate = new object(); static string laid, saved;
+        static readonly object gate = new object(); static string laid;
         class Spot { public IntPtr Id; public string Name; public Native.POINT At; }
-        class Shape { public int Cols, Rows, X, Y, W, H, Icon, IconPx; }
+        class Shape
+        {
+            public int Cols, Rows, X, Y, W, H, Icon, IconPx;
+            public Native.POINT At(string cell) { var p = cell.Split(','); return new Native.POINT { X = X + int.Parse(p[0]) * W + (W - IconPx) / 2, Y = Y + int.Parse(p[1]) * H + 2 }; }
+            public override string ToString() { return Cols + "," + X + "," + Y + "," + W + "," + H; }
+        }
 
         public static bool On { get { return Core.Read(Registry.CurrentUser, Core.AppKey + "\\Backup\\desk", "size") != null; } }
 
@@ -55,7 +56,6 @@ namespace Remixer
             return l;
         }
         static void Free(List<Spot> l) { foreach (var s in l) Marshal.FreeCoTaskMem(s.Id); }
-        static long Tell(IView v, uint msg, int l) { IntPtr h, r; ((IShellView)v).GetWindow(out h); SendMessageTimeoutW(FindWindowEx(h, IntPtr.Zero, "SysListView32", null), msg, IntPtr.Zero, (IntPtr)l, 2, 3000, out r); return r.ToInt64(); }
         static void Put(IView v, List<Spot> l, List<Native.POINT> at) { if (l.Count > 0) v.SelectAndPositionItems(l.Count, l.Select(s => s.Id).ToArray(), at.ToArray(), 0x40000080); }
 
         // More icons than fit: the next smaller size is used, so none ends up on top of another.
@@ -65,48 +65,30 @@ namespace Remixer
             Native.RECT a; WorkArea(0x30, 0, out a, 0); double k = Ui.Scale, dock = Core.BarsRunning ? (DockBar.IconSize + 34) * k : 0; var s = new Shape { Cols = sizes[i][0], Rows = sizes[i][1], X = a.L - Native.GetSystemMetrics(76), Y = a.T - Native.GetSystemMetrics(77) };
             s.W = (a.R - a.L) / s.Cols; s.H = (int)((a.B - a.T - dock) / s.Rows); s.Icon = (int)Math.Max(24, Math.Min(256, Math.Min(s.W * 0.6, s.H - 46 * k) / k)); s.IconPx = (int)(s.Icon * k); return s;
         }
-        static string Sign(IView v, Shape s) { return s.Cols + "," + s.X + "," + s.Y + "," + s.W + "," + s.H + "," + Tell(v, 0x1033, 0); }
-        static int[] CellOf(Shape s, Native.POINT p) { return new[] { (int)Math.Floor((p.X - s.X + s.IconPx / 2.0) / s.W), (int)Math.Floor((p.Y - s.Y + s.IconPx / 2.0) / s.H) }; }
+        static bool Near(Native.POINT a, Native.POINT b) { return Math.Abs(a.X - b.X) < 4 && Math.Abs(a.Y - b.Y) < 4; }
+        static double Far(Native.POINT a, Native.POINT b) { double x = a.X - b.X, y = a.Y - b.Y; return x * x + y * y; }
 
-        // Puts every icon in its own cell again. New ones get the first free cell.
-        public static void Lay()
+        // Puts every icon in its own cell. What you dragged goes to the free cell closest to where you dropped it, and so does anything new.
+        // Windows would line them up on a grid of its own size, so its "Align icons to grid" is off and this does that job.
+        // all: the screen or the size changed, so only the remembered cells count.
+        public static void Lay(bool all = true)
         {
             lock (gate)
             {
-                var v = View(); var all = Read(v); try
+                var v = View(); var icons = Read(v); try
                 {
-                    var s = For(all.Count); var free = new List<string>(); for (int c = 0; c < s.Cols; c++) for (int r = 0; r < s.Rows; r++) free.Add(c + "," + r);
-                    var cell = new Dictionary<Spot, string>(); var order = all.OrderBy(x => x.At.X).ThenBy(x => x.At.Y).ToList();
+                    var s = For(icons.Count); all = all || laid != s.ToString(); var free = new List<string>(); for (int c = 0; c < s.Cols; c++) for (int r = 0; r < s.Rows; r++) free.Add(c + "," + r);
+                    if (all) { v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, s.Icon); }
+                    var cell = new Dictionary<Spot, string>(); var order = icons.OrderBy(x => x.At.X).ThenBy(x => x.At.Y).ToList();
                     using (var k = Registry.CurrentUser.CreateSubKey(Cells + "\\" + s.Cols))
                     {
-                        foreach (var x in order) { var at = k.GetValue(x.Name) as string; if (at != null && free.Remove(at)) cell[x] = at; }
-                        foreach (var x in order) if (!cell.ContainsKey(x) && free.Count > 0) { cell[x] = free[0]; k.SetValue(x.Name, free[0]); free.RemoveAt(0); }
+                        foreach (var x in order) { var at = k.GetValue(x.Name) as string; if (at != null && (all || Near(s.At(at), x.At)) && free.Remove(at)) cell[x] = at; }
+                        foreach (var x in order) if (!cell.ContainsKey(x) && free.Count > 0) { cell[x] = all ? free[0] : free.OrderBy(f => Far(s.At(f), x.At)).First(); free.Remove(cell[x]); k.SetValue(x.Name, cell[x]); }
                     }
-                    v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, s.Icon); Tell(v, 0x1035, s.H << 16 | s.W);
-                    var l = cell.Keys.ToList(); Put(v, l, l.Select(x => { var p = cell[x].Split(','); return new Native.POINT { X = s.X + int.Parse(p[0]) * s.W + (s.W - s.IconPx) / 2, Y = s.Y + int.Parse(p[1]) * s.H + 2 }; }).ToList());
-                    v.SetCurrentFolderFlags(Snap, Snap); laid = Sign(v, s); saved = null;
+                    var move = cell.Keys.Where(x => all || !Near(s.At(cell[x]), x.At)).ToList(); Put(v, move, move.Select(x => s.At(cell[x])).ToList()); laid = s.ToString();
                 }
-                finally { Free(all); }
+                finally { Free(icons); }
             }
-        }
-
-        // Remembers where you dragged things. If the screen or Windows changed the layout since, it is put right instead.
-        public static void Save()
-        {
-            if (!On) return; lock (gate)
-            {
-                var v = View(); var all = Read(v); try
-                {
-                    var s = For(all.Count); if (laid == Sign(v, s))
-                    {
-                        var now = all.Select(x => new { x.Name, c = CellOf(s, x.At) }).Where(x => x.c[0] >= 0 && x.c[1] >= 0 && x.c[0] < s.Cols && x.c[1] < s.Rows).ToDictionary(x => x.Name, x => x.c[0] + "," + x.c[1]);
-                        var text = string.Join("|", now.Select(x => x.Key + ">" + x.Value)); if (text == saved) return; saved = text;
-                        Registry.CurrentUser.DeleteSubKeyTree(Cells + "\\" + s.Cols, false); using (var k = Registry.CurrentUser.CreateSubKey(Cells + "\\" + s.Cols)) foreach (var x in now) k.SetValue(x.Key, x.Value); return;
-                    }
-                }
-                finally { Free(all); }
-            }
-            Lay();
         }
 
         // Every icon as "x|y|name", for the way back.
@@ -122,7 +104,7 @@ namespace Remixer
         {
             lock (gate) try
                 {
-                    var v = View(); v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, (int)b.GetValue("size")); Tell(v, 0x1035, -1);
+                    var v = View(); v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, (int)b.GetValue("size"));
                     var was = (b.GetValue("spots") as string[] ?? new string[0]).Select(x => x.Split(new[] { '|' }, 3)).GroupBy(x => x[2]).ToDictionary(x => x.Key, x => new Native.POINT { X = int.Parse(x.First()[0]), Y = int.Parse(x.First()[1]) });
                     var all = Read(v); try { var l = all.Where(x => was.ContainsKey(x.Name)).ToList(); Put(v, l, l.Select(x => was[x.Name]).ToList()); } finally { Free(all); }
                     v.SetCurrentFolderFlags(AutoArrange | Snap, (uint)(int)b.GetValue("flags"));
