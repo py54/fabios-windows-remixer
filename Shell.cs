@@ -17,6 +17,8 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Windows.UI.Notifications;
+using Windows.UI.Notifications.Management;
 
 namespace Remixer
 {
@@ -24,7 +26,7 @@ namespace Remixer
     public static class Opt
     {
         const string Key = Core.AppKey + "\\Style";
-        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" } };
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "cells", "Medium" } };
         // Kept in memory: the keyboard hook and the Dock ask many times a second.
         static readonly ConcurrentDictionary<string, string> known = new ConcurrentDictionary<string, string>();
         public static string Get(string n) { return known.GetOrAdd(n, k => Core.Read(Registry.CurrentUser, Key, k) as string ?? Default[k]); }
@@ -185,6 +187,7 @@ namespace Remixer
         void Launch(AppItem a)
         {
             if (Adding) { DockBar.Add(a); Shut(); return; }
+            if (a.Id.StartsWith("windows.immersivecontrolpanel", StringComparison.OrdinalIgnoreCase) && Opt.Is("settings", "Custom")) { Shut(); SettingsWindow.Go("wifi"); return; }
             Shut(); using (var k = Registry.CurrentUser.CreateSubKey(Used)) { var n = k.GetValue(a.Id); k.SetValue(a.Id, (n is int ? (int)n : 0) + 1); } Core.Open("explorer.exe", "shell:AppsFolder\\" + a.Id);
         }
         static readonly int Px = (int)Math.Round(40 * Ui.Scale);
@@ -243,17 +246,54 @@ namespace Remixer
         }
     }
 
+    // What waits in the Windows notification list, read only when you open it.
+    public static class Toasts
+    {
+        public class Note { public uint Id; public string App, AppId, Title, Text; public DateTime When; }
+        // Null: Windows doesn't let desktop apps read them.
+        public static async Task<List<Note>> All()
+        {
+            var from = UserNotificationListener.Current; if (await from.RequestAccessAsync() == UserNotificationListenerAccessStatus.Denied) return null; var l = new List<Note>();
+            foreach (var n in await from.GetNotificationsAsync(NotificationKinds.Toast)) try
+                {
+                    var b = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric); var t = b == null ? new List<string>() : b.GetTextElements().Select(x => x.Text).Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
+                    var o = new Note { Id = n.Id, When = n.CreationTime.LocalDateTime, App = "Windows", Title = t.FirstOrDefault() ?? "New notification", Text = string.Join("\n", t.Skip(1)) }; try { o.AppId = n.AppInfo.AppUserModelId; o.App = n.AppInfo.DisplayInfo.DisplayName; } catch { } l.Add(o);
+                }
+                catch { }
+            return l.OrderByDescending(x => x.When).ToList();
+        }
+        public static void Remove(uint id) { try { UserNotificationListener.Current.RemoveNotification(id); } catch { } }
+        public static void Clear() { try { UserNotificationListener.Current.ClearNotifications(); } catch { } }
+    }
+
     public class CalendarPop : Pop
     {
         DateTime month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); readonly System.Windows.Controls.Primitives.UniformGrid grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 }; readonly TextBlock head = Ui.T("", 15, null, FontWeights.SemiBold);
-        public CalendarPop() : base(320, 400)
+        public CalendarPop() : base(360, 400)
         {
             SizeToContent = SizeToContent.Height; Height = double.NaN; Glass.VerticalAlignment = VerticalAlignment.Top; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s;
             var now = Ui.T(DateTime.Now.ToString(Bars.TimeFormat), 34, null, FontWeights.SemiBold); s.Children.Add(now); s.Children.Add(Ui.T(DateTime.Now.ToString("dddd, MMMM d"), 14, Ui.Dim));
             var top = new DockPanel { Margin = new Thickness(0, 16, 0, 8), LastChildFill = false }; head.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(head);
             foreach (var x in new[] { 1, -1 }) { int n = x; var b = Pill(n > 0 ? "Next" : "Back", () => { month = month.AddMonths(n); Fill(); }); b.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); top.Children.Add(b); }
-            s.Children.Add(top); s.Children.Add(grid); var nb = Pill("Notifications", () => { Shut(); Native.WinKey('N'); }); nb.HorizontalAlignment = HorizontalAlignment.Left; nb.Margin = new Thickness(0, 14, 0, 0); s.Children.Add(nb); Fill();
+            s.Children.Add(top); s.Children.Add(grid); Fill();
+            var nt = new DockPanel { Margin = new Thickness(0, 16, 0, 6), LastChildFill = false }; var nh = Ui.T("Notifications", 15, null, FontWeights.SemiBold); nh.VerticalAlignment = VerticalAlignment.Center; nt.Children.Add(nh); clear = Pill("Clear all", () => { Toasts.Clear(); Notes(new List<Toasts.Note>()); }); clear.Margin = new Thickness(0); clear.Visibility = Visibility.Collapsed; DockPanel.SetDock(clear, Dock.Right); nt.Children.Add(clear); s.Children.Add(nt);
+            s.Children.Add(new ScrollViewer { Content = notes, MaxHeight = Math.Max(120, Math.Min(300, SystemParameters.PrimaryScreenHeight - 560)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }); Read();
             var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; t.Tick += (o, e) => now.Text = DateTime.Now.ToString(Bars.TimeFormat); t.Start(); Closed += (o, e) => t.Stop();
+        }
+        readonly StackPanel notes = new StackPanel(); readonly Button clear;
+        async void Read() { List<Toasts.Note> l = null; try { l = await Toasts.All(); } catch { } Notes(l); }
+        void Notes(List<Toasts.Note> l)
+        {
+            notes.Children.Clear(); clear.Visibility = l != null && l.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (l == null) { notes.Children.Add(Ui.T("Windows doesn\u2019t let the app read them. Allow it under Notification access.", 13, Ui.Dim)); var b = Pill("Open Notification access", () => { Shut(); Core.Open("ms-settings:privacy-notifications"); }); b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 8, 0, 0); notes.Children.Add(b); return; }
+            if (l.Count == 0) { notes.Children.Add(Ui.T("Nothing new.", 13, Ui.Dim)); return; }
+            foreach (var x in l)
+            {
+                var n = x; var t = new StackPanel(); t.Children.Add(Ui.T(n.App + "  \u00b7  " + n.When.ToString(n.When.Date == DateTime.Today ? Bars.TimeFormat : "ddd d MMM"), 12, Ui.Dim)); t.Children.Add(Ui.T(n.Title, 14, null, FontWeights.SemiBold)); if (n.Text != "") t.Children.Add(Ui.T(n.Text, 13));
+                var open = new Button { Style = (Style)FindResource("Tile"), Content = t, HorizontalContentAlignment = HorizontalAlignment.Left }; AutomationProperties.SetName(open, n.Title); open.Click += (s, e) => { Toasts.Remove(n.Id); Shut(); if (n.AppId != null) Core.Open("explorer.exe", "shell:AppsFolder\\" + n.AppId); };
+                var gone = new Button { Style = (Style)FindResource("Win"), Content = Glyph.Of("close", 16), VerticalAlignment = VerticalAlignment.Top }; AutomationProperties.SetName(gone, "Dismiss " + n.Title); gone.Click += (s, e) => { Toasts.Remove(n.Id); l.Remove(n); Notes(l); };
+                var row = new DockPanel(); DockPanel.SetDock(gone, Dock.Right); row.Children.Add(gone); row.Children.Add(open); notes.Children.Add(row);
+            }
         }
         void Fill()
         {
@@ -292,9 +332,10 @@ namespace Remixer
             {
                 bool lone = !other; other = true; Action a = null;
                 if (vk == eaten) return (IntPtr)1;
-                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if (vk == 'S' && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; }
+                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if (vk == 'S' && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; else if (vk == 'I' && Opt.Is("settings", "Custom")) a = () => SettingsWindow.Go("wifi"); }
                 if (a != null) { mask = true; eaten = vk; ui.BeginInvoke(a); return (IntPtr)1; }
             }
+            else if (down && vk == 0x1B && Native.CtrlShift() && Opt.Is("tasks", "Custom")) { if (vk != eaten) { eaten = vk; ui.BeginInvoke((Action)Bars.OpenTasks); } return (IntPtr)1; }
             return CallNextHookEx(hook, code, w, l);
         }
     }

@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace Remixer
 {
@@ -171,6 +171,8 @@ namespace Remixer
                 On=b => { if (b.GetValue("old") == null) b.SetValue("old", Read(Registry.CurrentUser,"Control Panel\\Desktop","WallPaper") as string ?? "");
                     Directory.CreateDirectory(Path.GetDirectoryName(WallFile)); File.WriteAllBytes(WallFile, Resource("wall.jpg")); Native.SystemParametersInfo(20, 0, WallFile, 3); },
                 Off=b => { Native.SystemParametersInfo(20, 0, b.GetValue("old") as string ?? "", 3); try { Directory.Delete(Path.GetDirectoryName(WallFile), true); } catch { } } },
+            new Tweak { Id="desk", Title="Tidy desktop", Desc="The same number of icons on every screen, each in its own place. They stay there when you use a bigger screen.", Recommended=true,
+                Check=() => Desk.On, On=Desk.TurnOn, Off=Desk.TurnOff },
             new Tweak { Id="taskbar", Title="Clean, centred taskbar", Desc="Hides the search box and Task View button. Handy without the Dock.", Recommended=true, Ops=new[] {
                 new RegOp(Adv,"TaskbarAl",1), new RegOp(Adv,"ShowTaskViewButton",0), new RegOp(CV+"Search","SearchboxTaskbarMode",0) } },
             new Tweak { Id="titles", Title="Matching app windows", Desc="Title bars and borders of your other apps use your Remixer colour.", Ops=new[] {
@@ -217,6 +219,15 @@ namespace Remixer
         };
         public static IEnumerable<Tweak> Everything { get { return Speed.Concat(Look).Concat(Explorer); } }
 
+        // Your own picture takes the place of the Remix one, so that switch goes off first.
+        public static bool SetWallpaper(string file) { var remix = Look.First(t => t.Id == "wall"); if (remix.Applied) remix.Revert(); return Native.SystemParametersInfo(20, 0, file, 3); }
+        // The last few you used, then the ones that come with Windows.
+        public static List<string> Wallpapers()
+        {
+            var l = Enumerable.Range(0, 5).Select(i => Read(Registry.CurrentUser, CV + "Explorer\\Wallpapers", "BackgroundHistoryPath" + i) as string).ToList();
+            try { l.AddRange(Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Web\\Wallpaper"), "*.jpg", SearchOption.AllDirectories)); } catch { }
+            return l.Where(f => !string.IsNullOrEmpty(f) && File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        }
         static string WallFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FabiosWindowsRemixer\\wallpaper.jpg"); } }
 
         public static byte[] Resource(string n)
@@ -419,6 +430,34 @@ namespace Remixer
             catch { return "Nothing changed. Windows needs your OK on the admin prompt."; }
         }
 
+        // ---- Everything that runs, for our own Task Manager. One question to Windows for all of it, so looking costs next to nothing.
+        public class Running { public string Key, Name, File; public long Bytes; public double Cpu; public bool System; public List<int> Pids = new List<int>(); public string Path; }
+        static Dictionary<int, long> spent = new Dictionary<int, long>(); static long asked; static readonly Dictionary<string, string> called = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); static readonly object looking = new object();
+        public static List<Running> ListRunning()
+        {
+            lock (looking)
+            {
+                var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows); int mine = Native.SessionOf(Process.GetCurrentProcess().Id); long now = Stopwatch.GetTimestamp(); double took = (now - asked) * 1e7 / Stopwatch.Frequency * Environment.ProcessorCount;
+                var d = new Dictionary<string, Running>(); var next = new Dictionary<int, long>();
+                foreach (var p in Native.Processes())
+                {
+                    if (p.Pid == 0) continue; var path = Native.PathOf(p.Pid); bool sys = p.Session != mine || path == null || path.StartsWith(win, StringComparison.OrdinalIgnoreCase); var key = (path ?? p.Name).ToLowerInvariant() + (sys ? "|" : ""); Running r;
+                    if (!d.TryGetValue(key, out r))
+                    {
+                        string name = null; if (path != null && !called.TryGetValue(path, out name)) { try { name = FileVersionInfo.GetVersionInfo(path).FileDescription; } catch { } called[path] = name; }
+                        if (p.Name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) name = "Windows services"; d[key] = r = new Running { Key = key, Path = path, File = p.Name, System = sys, Name = string.IsNullOrWhiteSpace(name) ? p.Name.Replace(".exe", "") : name.Trim() };
+                    }
+                    long before; r.Pids.Add(p.Pid); r.Bytes += p.Bytes; next[p.Pid] = p.Time; if (asked != 0 && spent.TryGetValue(p.Pid, out before) && p.Time > before) r.Cpu += (p.Time - before) * 100 / took;
+                }
+                spent = next; asked = now; return d.Values.ToList();
+            }
+        }
+        // For an app that didn't close when asked.
+        public static bool End(Running r)
+        {
+            bool all = true; foreach (var id in r.Pids) try { using (var p = Process.GetProcessById(id)) if (string.Equals(Native.PathOf(id), r.Path, StringComparison.OrdinalIgnoreCase)) p.Kill(); } catch (ArgumentException) { } catch { all = false; } return all;
+        }
+
         // ---- Apps running right now
         public class AppGroup { public string Name, File, Path; public long Bytes; public List<int> Pids = new List<int>(); }
         public static List<AppGroup> ListApps()
@@ -479,6 +518,22 @@ namespace Remixer
         [DllImport("kernel32.dll")] static extern bool K32EnumProcesses([Out] int[] ids, int cb, out int used);
         public static int[] ProcessIds() { var a = new int[4096]; int n; return K32EnumProcesses(a, a.Length * 4, out n) ? a.Take(n / 4).ToArray() : new int[0]; }
         public static int ProcessCount() { return ProcessIds().Length; }
+        public struct Proc { public int Pid, Session; public string Name; public long Bytes, Time; }
+        [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr buf, int size, out int need);
+        // Bytes is the same number Task Manager shows. The offsets are those of 64-bit Windows, and Windows 11 has no other.
+        public static List<Proc> Processes()
+        {
+            var l = new List<Proc>(); int size = 1 << 20, need; var b = Marshal.AllocHGlobal(size); try
+            {
+                while (NtQuerySystemInformation(5, b, size, out need) == unchecked((int)0xC0000004)) { Marshal.FreeHGlobal(b); b = IntPtr.Zero; size = need + 65536; b = Marshal.AllocHGlobal(size); }
+                for (var p = b; ;)
+                {
+                    int len = Marshal.ReadInt16(p, 56); l.Add(new Proc { Bytes = Marshal.ReadInt64(p, 8), Time = Marshal.ReadInt64(p, 40) + Marshal.ReadInt64(p, 48), Name = len == 0 ? "Idle" : Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, 64), len / 2), Pid = (int)Marshal.ReadInt64(p, 80), Session = Marshal.ReadInt32(p, 100) });
+                    int step = Marshal.ReadInt32(p); if (step == 0) break; p += step;
+                }
+            }
+            finally { Marshal.FreeHGlobal(b); } return l;
+        }
         [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int s);
         public static int SessionOf(int pid) { int s; return ProcessIdToSessionId(pid, out s) ? s : -1; }
         public class Session { public int Id, Programs; public long Bytes; public string Name; }
@@ -541,6 +596,7 @@ namespace Remixer
         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint f);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
         public static bool ModifierDown() { return GetAsyncKeyState(0x10) < 0 || GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0x12) < 0; }
+        public static bool CtrlShift() { return GetAsyncKeyState(0x10) < 0 && GetAsyncKeyState(0x11) < 0; }
         // Lets go of the Windows key without the Windows Start menu reacting: an unused key in between makes it look like a shortcut.
         public static void EndWinQuietly(byte vk) { keybd_event(0xE8, 0, 0, IntPtr.Zero); keybd_event(0xE8, 0, 2, IntPtr.Zero); keybd_event(vk, 0, 3, IntPtr.Zero); }
         [DllImport("user32.dll")] static extern bool AttachThreadInput(int a, int b, bool on);

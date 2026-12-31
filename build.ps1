@@ -4,6 +4,6 @@ $refs = 'PresentationFramework','PresentationCore','WindowsBase','UIAutomationTy
 $refs += 'System','System.Core','System.Xaml','System.Windows.Forms','System.Drawing','System.Management','System.IO.Compression','System.IO.Compression.FileSystem' | % { "/r:$fw\$_.dll" }
 # Bluetooth, the Wi-Fi switch and Store apps come from the parts of Windows 10 and 11 that ship with Windows itself
 $refs += 'System.Runtime','System.Runtime.WindowsRuntime','System.Runtime.InteropServices.WindowsRuntime' | % { "/r:$fw\$_.dll" }
-$refs += 'Foundation','Devices','Management','ApplicationModel','System','Storage' | % { "/r:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }
-& "$fw\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /nowarn:0649,0169 /win32icon:logo.ico /resource:logo.png,logo.png /resource:wall.jpg,wall.jpg $refs /out:FabiosWindowsRemixer.exe Core.cs Main.cs Bars.cs Shell.cs Files.cs Update.cs Icons.cs Connect.cs Settings.cs
+$refs += 'Foundation','Devices','Management','ApplicationModel','System','Storage','UI','Data' | % { "/r:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }
+& "$fw\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /nowarn:0649,0169 /win32icon:logo.ico /resource:logo.png,logo.png /resource:wall.jpg,wall.jpg $refs /out:FabiosWindowsRemixer.exe Core.cs Main.cs Bars.cs Shell.cs Files.cs Update.cs Icons.cs Connect.cs Settings.cs Desk.cs
 if ($LASTEXITCODE) { exit 1 }

@@ -29,6 +29,7 @@ namespace Remixer
         public static void OpenQuick() { Pop.Toggle(() => new QuickPanel()); }
         public static void OpenCalendar() { Pop.Toggle(() => new CalendarPop()); }
         public static void OpenFiles() { if (Opt.Is("files", "Custom")) Core.Open(Core.Exe, "--files"); else Core.Open("explorer.exe"); }
+        public static void OpenTasks() { if (Opt.Is("tasks", "Custom")) Core.Open(Core.Exe, "--page=2"); else Core.Open("taskmgr.exe"); }
         public static void PowerItems(ContextMenu m)
         {
             m.Items.Add(Item("Lock", () => Native.LockWorkStation())); m.Items.Add(Item("Sleep", () => Native.SetSuspendState(false, false, false)));
@@ -37,10 +38,10 @@ namespace Remixer
         static void Build()
         {
             if (bar != null) { Native.ReleaseTop(bar.Handle); bar.Close(); dock.Close(); }
-            full = false; bar = new MenuBar(); dock = new DockBar(); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
+            full = false; bar = new MenuBar(); dock = new DockBar(); bar.Offer(found != null); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
         }
         // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
-        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
+        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
 
         public static int Run(Application app)
         {
@@ -56,21 +57,40 @@ namespace Remixer
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
             Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp();
             Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
-            SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
-            // The Dock keeps the app up to date by itself, but never in the middle of a game or while the main window is open.
-            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(upd)); }; upd.Start();
+            SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); if (ask != null) ask.Place(); LayDesk(); }));
+            // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
+            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);
             app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
         }
 
-        static void SelfUpdate(DispatcherTimer upd)
+        static void LookForUpdate(DispatcherTimer upd)
         {
-            bool ok = false; try { var i = Updater.Check(); ok = !Updater.Failed; if (i != null) { Updater.Install(i, p => { }); updated = true; } } catch { ok = false; }
-            // Tick restarts the Dock, but not while a game fills the screen. No internet yet, as right after signing in: look again soon.
-            if (!ok) upd.Dispatcher.BeginInvoke((Action)(() => upd.Interval = TimeSpan.FromMinutes(10)));
+            var i = Updater.Check(); bool ok = !Updater.Failed; upd.Dispatcher.BeginInvoke((Action)(() =>
+            {
+                if (!ok) { upd.Interval = TimeSpan.FromMinutes(10); return; } // no internet yet, as right after signing in: look again soon
+                if (i == null) return; bool fresh = found == null || found.Version != i.Version; found = i; bar.Offer(true); if (fresh || Opt.Is("bar", "Hide")) AskUpdate(); // after "Not now" the button in the top bar is enough
+            }));
         }
+        static Updater.Info found; static AskWindow ask;
+        public static void AskUpdate()
+        {
+            if (ask != null || found == null) return; var i = found; UpdateAsk card = null; Action shut = () => { ask.Close(); ask = null; };
+            card = new UpdateAsk(i, () =>
+            {
+                card.Say("Downloading version " + i.Version + "\u2026", false); ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    // Tick restarts the Dock, but not while a game fills the screen.
+                    try { Updater.Install(i, p => { }); updated = true; } catch { card.Dispatcher.BeginInvoke((Action)(() => card.Say("Couldn\u2019t update. Check the internet and try again.", true))); }
+                });
+            }, shut); ask = new AskWindow(card); if (!full) ask.Show();
+        }
+
+        // Windows moves the icons around for a moment after the screen changes, so this waits for it to finish, and looks once more.
+        static int turn; static bool onDesk;
+        static async void LayDesk() { int n = ++turn; foreach (var ms in new[] { 1500, 4000 }) { await System.Threading.Tasks.Task.Delay(ms); if (n != turn || full) return; Icons.Run(() => { if (Desk.On) Desk.Lay(); }); } }
         static bool restart; static volatile bool updated;
 
         static void Tick()
@@ -80,8 +100,10 @@ namespace Remixer
             // A maximised window with a title bar can also reach past every edge, but that is not full screen.
             bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
             if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
+            // Where you dragged your desktop icons is read when you leave the desktop, and now and then while you are on it.
+            bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if (was && !onDesk || onDesk && tick % 50 == 49) Icons.Run(Desk.Save);
             if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.
@@ -128,9 +150,17 @@ namespace Remixer
         }
     }
 
+    // The update question in the top right corner. It never takes the keyboard away from what you are doing.
+    public class AskWindow : BarWindow
+    {
+        public AskWindow(UpdateAsk card) { AllowsTransparency = true; Background = Brushes.Transparent; SizeToContent = SizeToContent.WidthAndHeight; Content = card; Title = "Remixer update"; SizeChanged += (s, e) => Place(); }
+        public override void Place() { Left = SystemParameters.PrimaryScreenWidth - ActualWidth - 10; Top = 36; Raise(); }
+    }
+
     public class MenuBar : BarWindow
     {
-        readonly TextBlock app, clock, batt; readonly Rectangle fill;
+        readonly TextBlock app, clock, batt; readonly Rectangle fill; readonly Button update;
+        public void Offer(bool on) { update.Visibility = on ? Visibility.Visible : Visibility.Collapsed; }
         public MenuBar()
         {
             Height = 28; Background = Ui.Pick("#F5F5F7", "#1C1C1E");
@@ -140,7 +170,7 @@ namespace Remixer
             {
                 var m = new ContextMenu();
                 m.Items.Add(Bars.Item("About this PC", () => SettingsWindow.Go("about"))); m.Items.Add(Bars.Item("Settings\u2026", () => SettingsWindow.Go("wifi"))); m.Items.Add(Bars.Item("Open Windows Remixer", () => Core.Open(Core.Exe)));
-                m.Items.Add(new Separator()); m.Items.Add(Bars.Item("Force quit\u2026", () => Core.Open("taskmgr.exe")));
+                m.Items.Add(new Separator()); m.Items.Add(Bars.Item("Task Manager", Bars.OpenTasks));
                 m.Items.Add(new Separator()); Bars.PowerItems(m);
                 Popup(m, logo);
             };
@@ -155,6 +185,7 @@ namespace Remixer
             g.Children.Add(fill = new Rectangle { Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Ui.Text, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) }); q.Children.Add(g);
             var qb = B(q, Dock.Right, "Wi-Fi, sound and battery"); qb.Click += (s, e) => Bars.OpenQuick(); d.Children.Add(qb);
             var sb = B(Glyph.Of("search", 15), Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
+            update = B(new TextBlock { Text = "Update", FontWeight = FontWeights.SemiBold, Foreground = Ui.Accent }, Dock.Right, "Update ready"); update.Click += (s, e) => Bars.AskUpdate(); Offer(false); d.Children.Add(update);
             d.Children.Add(app);
         }
         Button B(object content, Dock side, string tip) { var b = new Button { Style = (Style)FindResource("Bar"), Content = content, ToolTip = tip }; System.Windows.Automation.AutomationProperties.SetName(b, tip); DockPanel.SetDock(b, side); return b; }
@@ -189,7 +220,8 @@ namespace Remixer
 
     public class DockBar : BarWindow
     {
-        readonly double Unit = Opt.Is("dock", "Small") ? 36 : Opt.Is("dock", "Large") ? 58 : 46, Grow = Opt.Is("grow", "Off") ? 0 : Opt.Is("grow", "Lots") ? 0.9 : 0.5; const double Gap = 8; const string DockKey = Core.AppKey + "\\Dock";
+        public static double IconSize { get { return Opt.Is("dock", "Small") ? 36 : Opt.Is("dock", "Large") ? 58 : 46; } }
+        readonly double Unit = IconSize, Grow = Opt.Is("grow", "Off") ? 0 : Opt.Is("grow", "Lots") ? 0.9 : 0.5; const double Gap = 8; const string DockKey = Core.AppKey + "\\Dock";
         readonly StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
         readonly Border shelf, label; readonly TextBlock labelText; readonly TranslateTransform slide = new TranslateTransform(); readonly Canvas over = new Canvas { IsHitTestVisible = false };
         readonly List<DockItem> items = new List<DockItem>(); Rectangle sep; string sig; bool shown = true, moving; double mouse = -1; public bool MenuOpen; DockItem hot;
@@ -206,6 +238,8 @@ namespace Remixer
             shelf.MouseMove += (s, e) => { mouse = e.GetPosition(this).X; Aim(); };
             shelf.MouseLeave += (s, e) => { mouse = -1; Aim(); };
             plate.MouseRightButtonUp += (s, e) => { var m = new ContextMenu(); Common(m); Menu(m, plate); };
+            PreviewMouseMove += (s, e) => { if (held == null) return; if (e.LeftButton == MouseButtonState.Released && e.MiddleButton == MouseButtonState.Released) { Drop1(); return; } double x = e.GetPosition(this).X; if (!dragging && Math.Abs(x - from) > 8) { dragging = true; held.Cell.Opacity = 0.55; CaptureMouse(); } if (dragging) { mouse = x; Carry(); Aim(); } };
+            PreviewMouseUp += (s, e) => { if (dragging) e.Handled = true; Drop1(); }; LostMouseCapture += (s, e) => Drop1();
             DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null) foreach (var p in f) Keep(p); };
         }
@@ -217,6 +251,19 @@ namespace Remixer
         {
             if (show == shown) return; shown = show; if (show) Raise(); else { mouse = -1; Aim(); }
             slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(show ? 0 : 200, TimeSpan.FromMilliseconds(show ? 200 : 160)) { EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn } });
+        }
+        // ---- Drag an icon along the Dock with the left or the middle button. Start and the Recycle Bin keep their ends.
+        DockItem held; double from; bool dragging; static string Id(DockItem i) { return i.Launch ?? i.Name; }
+        void Carry()
+        {
+            int at = items.IndexOf(held), pins = items.Count(i => i.Pinned && i != trash && i != held), n = (int)Math.Floor((mouse - (Width / 2 - Row / 2)) / (Unit + Gap)); if (at < 0 || !held.Pinned && n > pins) return; // a running app stays put until you bring it to the pinned ones
+            n = Math.Max(1, Math.Min(pins, n)); if (n == at) return; items.RemoveAt(at); items.Insert(n, held); row.Children.Remove(held.Cell); row.Children.Insert(row.Children.IndexOf(items[n - 1].Cell) + 1, held.Cell);
+        }
+        void Drop1()
+        {
+            if (held == null) return; var i = held; held = null; if (!dragging) return; dragging = false; ReleaseMouseCapture(); i.Cell.Opacity = 1; int end = sep == null ? items.Count : row.Children.IndexOf(sep);
+            var order = items.Where(x => x != start && row.Children.IndexOf(x.Cell) < end).Select(Id).ToList(); if (!i.Pinned && order.Contains(Id(i))) Keep(i.Launch);
+            using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.SetValue("DockOrder", order.Concat(k.GetValue("DockOrder") as string[] ?? new string[0]).Distinct().ToArray()); if (!IsMouseOver) mouse = -1; Refresh(); Aim();
         }
         void Menu(ContextMenu m, FrameworkElement at) { MenuOpen = true; m.Closed += (s, e) => MenuOpen = false; m.Placement = System.Windows.Controls.Primitives.PlacementMode.Top; Popup(m, at); }
         void Common(ContextMenu m)
@@ -292,6 +339,7 @@ namespace Remixer
             // The cell reaches down to the edge of the screen, so a click there still hits the icon and not the desktop behind it.
             var s = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 11) }; s.Children.Add(icon); s.Children.Add(i.Dot = new Ellipse { Width = 4, Height = 4, Fill = Ui.Text, Margin = new Thickness(0, 4, 0, 0), Opacity = 0 });
             i.Cell = new DockCell { Width = Unit + Gap, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) }; i.Cell.Children.Add(s); System.Windows.Automation.AutomationProperties.SetName(i.Cell, i.Name);
+            i.Cell.MouseDown += (o, e) => { if (i != start && i != trash && (e.ChangedButton == MouseButton.Left || e.ChangedButton == MouseButton.Middle)) { held = i; from = e.GetPosition(this).X; } };
             i.Cell.MouseLeftButtonUp += (o, e) => { if (i.Click != null) i.Click(); else Activate(i); };
             i.Cell.MouseRightButtonUp += (o, e) =>
             {
@@ -343,6 +391,7 @@ namespace Remixer
             var kept = new List<string>(); var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase); using (var k = Registry.CurrentUser.OpenSubKey(DockKey)) if (k != null) foreach (var n in k.GetValueNames()) if (Core.Same(k.GetValue(n), 0)) gone.Add(n); else kept.Add(n);
             try { if (Directory.Exists(PinDir)) foreach (var f in new DirectoryInfo(PinDir).GetFiles("*.lnk").Where(f => !gone.Contains(f.FullName)).OrderBy(f => f.CreationTimeUtc)) { var i = FromFile(f.FullName, false); if (!(own && i.Match == "explorer.exe")) pins.Add(i); } } catch { }
             foreach (var n in kept) if (n.StartsWith(Store) || File.Exists(n) || Directory.Exists(n)) pins.Add(FromFile(n, true));
+            var order = Core.Read(Registry.CurrentUser, Core.AppKey, "DockOrder") as string[]; if (order != null) pins = pins.OrderBy(p => { int n = Array.IndexOf(order, Id(p)); return p == start ? -1 : n < 0 ? int.MaxValue : n; }).ToList();
             foreach (var p in pins) p.Windows.Clear();
             var run = new List<DockItem>();
             foreach (var w in Native.AppWindows())
@@ -357,7 +406,7 @@ namespace Remixer
             run = run.OrderBy(r => r.Name).ToList();
             var all = pins.Concat(run).ToList(); all.Add(Trash());
             int fit = Math.Max(4, (int)((SystemParameters.PrimaryScreenWidth - 80) / (Unit + Gap))); while (all.Count > fit) all.RemoveAt(all.Count - 2);
-            foreach (var i in all) i.Dot.Opacity = i.Windows.Count > 0 ? 0.8 : 0;
+            if (dragging) return; foreach (var i in all) i.Dot.Opacity = i.Windows.Count > 0 ? 0.8 : 0;
             var now = string.Join("|", all.Select(i => (i.Launch ?? i.Name) + i.Custom)); if (now == sig) return; sig = now;
             row.Children.Clear(); items.Clear(); sep = null; bool split = false;
             foreach (var i in all)

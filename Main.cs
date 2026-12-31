@@ -168,13 +168,21 @@ namespace Remixer
             var bt = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             bt.Children.Add(Ui.T("Fabio\u2019s", 12, Ui.Dim)); bt.Children.Add(Ui.T("Windows Remixer", 14, null, FontWeights.SemiBold)); brand.Children.Add(bt);
             DockPanel.SetDock(brand, Dock.Top); sp.Children.Add(brand);
-            var names = new[] { "Speed", "Startup apps", "Game time", "Desktop", "Style", "PC settings", "Undo", "Debloat" }; var icons = new[] { "bolt", "power", "game", "desktop", "style", "sliders", "undo", "trash" }; var tints = new[] { "#E8860C", "#23A047", "#5E5CE6", "#0A84FF", "#E0357A", "#7C7C82", "#1E9AAE", "#E5484D" };
+            var hint = Ui.T("Search", 14, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(14, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center; box = new TextBox { FontSize = 14, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(10, 6, 10, 6) }; AutomationProperties.SetName(box, "Search the app");
+            var look = new Grid(); look.Children.Add(hint); look.Children.Add(box); var lb = new Border { Child = look, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(17), Margin = new Thickness(0, 0, 0, 10) }; DockPanel.SetDock(lb, Dock.Top); sp.Children.Add(lb);
+            box.TextChanged += (s, e) => { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; if (busy) return; if (box.Text.Trim() != "") Search(box.Text.Trim()); else if (find != null) Show(page); };
+            var names = new[] { "Speed", "Startup apps", "Task Manager", "Settings", "Customize", "Undo", "Debloat" }; var icons = new[] { "bolt", "power", "rows", "sliders", "style", "undo", "trash" }; var tints = new[] { "#E8860C", "#23A047", "#5E5CE6", "#7C7C82", "#E0357A", "#1E9AAE", "#E5484D" };
             navs.AddRange(new RadioButton[names.Length]);
-            foreach (int i in new[] { 0, 7, 1, 2, 3, 4, 5, 6 }) // page numbers are used by --page, so Debloat keeps the last one
+            foreach (int i in new[] { 0, 6, 1, 2, 4, 3, 5 }) // page numbers are used by --page, so Debloat keeps the last one
             {
                 int n = i; var row = Glyph.Row(Glyph.Tile(icons[i], tints[i]), names[i]);
                 var r = new RadioButton { Style = (Style)FindResource("Nav"), Content = row, GroupName = "nav" }; AutomationProperties.SetName(r, names[i]);
-                r.Checked += (s, e) => { if (!busy) Show(n); }; navs[n] = r; DockPanel.SetDock(r, Dock.Top); sp.Children.Add(r);
+                r.Checked += (s, e) =>
+                {
+                    if (n == Settings) { SettingsWindow.Go("wifi"); Dispatcher.BeginInvoke((Action)(() => navs[Math.Max(0, page)].IsChecked = true)); return; } // a window of its own, so this one stays where it was
+                    if (!busy && (n != page || find != null)) Show(n);
+                };
+                r.Click += (s, e) => { if (find != null && n == page) Show(n); }; navs[n] = r; DockPanel.SetDock(r, Dock.Top); sp.Children.Add(r);
             }
 
             version = Ui.T("Version " + Updater.Current, 12, Ui.Dim); version.Margin = new Thickness(10, 0, 0, 0); DockPanel.SetDock(version, Dock.Bottom); sp.Children.Add(version);
@@ -183,17 +191,26 @@ namespace Remixer
             foreach (var h in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) main.RowDefinitions.Add(new RowDefinition { Height = h });
             var head = new StackPanel { Margin = new Thickness(28, 26, 28, 16) }; head.Children.Add(title = Ui.T("", 28, null, FontWeights.Bold)); head.Children.Add(sub = Ui.T("", 14, Ui.Dim)); sub.Margin = new Thickness(0, 4, 0, 0); main.Children.Add(head);
             stats = new Grid { Margin = new Thickness(28, 0, 28, 16) }; Grid.SetRow(stats, 1); main.Children.Add(stats);
-            procs = Stat(0, "Processes", out procNote); TextBlock x; mem = Stat(1, "Memory in use", out x); memNote = x; cpu = Stat(2, "Processor", out x); x.Text = "right now";
+            procs = Stat(0, "Processes", false, out procNote); TextBlock x; mem = Stat(1, "Memory in use", false, out x); memNote = x; cpu = Stat(2, "Processor", true, out x); x.Text = "right now";
             var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Grid.SetRow(scroll, 2); main.Children.Add(scroll);
             var foot = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(28, 14, 28, 14) }; Grid.SetRow(foot, 3); main.Children.Add(foot);
             var fg = new DockPanel(); foot.Child = fg; go = new Button { Style = (Style)FindResource("Primary") }; DockPanel.SetDock(go, Dock.Right); fg.Children.Add(go);
             fg.Children.Add(status = Ui.T("", 13, Ui.Dim)); status.VerticalAlignment = VerticalAlignment.Center; status.Margin = new Thickness(0, 0, 16, 0);
             go.Click += (s, e) => { if (commit != null) commit(); };
             Grid.SetColumn(caps, 1); root.Children.Add(caps); shell.Children.Add(root); Content = shell;
-            Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else GetUpdate(found); }))); };
-            timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); }; timer.Start(); Tick();
+            Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else { version.Text += "\n" + found.Version + " is ready"; offer = found; Offer(true); } }))); };
+            timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); if (WindowState != WindowState.Minimized && page == 2 && find == null && !busy) Tasks(); }; timer.Start(); Tick();
             Ui.Idle(this);
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;
+        }
+        const int Settings = 3; readonly TextBox box; string find; Updater.Info offer; FrameworkElement offered;
+        // The question in the top right corner. After "Not now" a small button stays there.
+        void Offer(bool ask)
+        {
+            if (offered != null) shell.Children.Remove(offered);
+            if (ask) offered = new UpdateAsk(offer, () => { if (busy) return; shell.Children.Remove(offered); GetUpdate(offer); }, () => Offer(false)) { Margin = new Thickness(0, 46, 14, 0) };
+            else { offered = Kit.Small("Update ready", "Update ready", () => Offer(true)); offered.Margin = new Thickness(0, 7, 138, 0); System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(offered, true); }
+            offered.HorizontalAlignment = HorizontalAlignment.Right; offered.VerticalAlignment = VerticalAlignment.Top; shell.Children.Add(offered);
         }
         TextBlock memNote; readonly TextBlock version; readonly Grid shell = new Grid();
 
@@ -212,14 +229,15 @@ namespace Remixer
                 t.Text = "Restarting\u2026"; await Task.Run(() => { if (Core.BarsRunning) Core.StopBars(); });
                 Core.Open(Core.ExePath, "--updated"); Application.Current.Shutdown();
             }
-            catch { shell.Children.Remove(cover); busy = false; version.Text += "\nCouldn\u2019t update. It will try again next time."; }
+            catch { shell.Children.Remove(cover); busy = false; version.Text += "\nCouldn\u2019t update. Check the internet."; Offer(false); }
         }
 
-        TextBlock Stat(int col, string label, out TextBlock note)
+        TextBlock Stat(int col, string label, bool byCpu, out TextBlock note)
         {
             stats.ColumnDefinitions.Add(new ColumnDefinition());
             var s = new StackPanel(); var v = Ui.T("", 24, null, FontWeights.SemiBold); s.Children.Add(Ui.T(label, 13, Ui.Dim)); s.Children.Add(v); s.Children.Add(note = Ui.T("", 12, Ui.Dim));
-            var b = new Border { Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 13, 18, 13), Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0), Child = s };
+            var b = new Border { Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0) }; s.Margin = new Thickness(12, 4, 12, 4);
+            var open = new Button { Style = (Style)FindResource("Tile"), Content = s, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "See what uses it" }; AutomationProperties.SetName(open, label); open.Click += (o, e) => { if (busy) return; cpuFirst = byCpu; if (page == 2 && find == null) Show(2); else if (page == 2) box.Text = ""; else navs[2].IsChecked = true; }; b.Child = open;
             Grid.SetColumn(b, col); stats.Children.Add(b); return v;
         }
         void Tick()
@@ -257,15 +275,17 @@ namespace Remixer
             return c;
         }
 
-        void Title2(string s) { var t = Ui.T(s, 14, Ui.Dim, FontWeights.SemiBold); t.Margin = new Thickness(18, 2, 0, 7); list.Children.Add(t); }
+        // While you search, only what matches is built.
+        bool Hit(params string[] words) { return find == null || words.Any(w => w != null && w.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0); }
+        void Title2(string s) { if (find != null) return; var t = Ui.T(s, 14, Ui.Dim, FontWeights.SemiBold); t.Margin = new Thickness(18, 2, 0, 7); list.Children.Add(t); }
         void Pick(StackPanel g, string title, string desc, string key, params string[] options)
         {
-            var w = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0) };
+            if (!Hit(title, desc, key == "colour" ? "color accent" : null)) return; var w = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0) };
             foreach (var x in options)
             {
                 var o = x; var r = new RadioButton { Style = (Style)FindResource("Seg"), Content = o, GroupName = key, IsChecked = Opt.Is(key, o) }; AutomationProperties.SetName(r, title + ": " + o);
                 if (key == "colour") { r.ToolTip = o; r.Content = new Ellipse { Width = 18, Height = 18, Fill = (Brush)new BrushConverter().ConvertFromString(Ui.Accents[o][Ui.Dark ? 1 : 0]), Stroke = Brushes.White, StrokeThickness = 2 }; }
-                r.Checked += (s, e) => { Opt.Set(key, o); Restyle(key == "colour" || key == "theme"); }; w.Children.Add(r);
+                r.Checked += (s, e) => { Opt.Set(key, o); Restyle(key == "colour" || key == "theme"); if (key == "cells") Task.Run(() => { if (Desk.On) Desk.Lay(); }); }; w.Children.Add(r);
             }
             w.Margin = new Thickness(0); Row(g, title, desc, new Border { Child = w, Background = Ui.Hover, CornerRadius = new CornerRadius(10), Padding = new Thickness(2), Margin = new Thickness(10, 0, 0, 0) });
         }
@@ -273,14 +293,14 @@ namespace Remixer
         void Restyle(bool window)
         {
             Core.ReloadBars(); if (!window) { status.Text = "Saved."; return; }
-            Ui.Init(Application.Current); var n = new MainWindow("--page=4") { checkedOnce = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = Left, Top = Top, Width = ActualWidth, Height = ActualHeight }; n.version.Text = version.Text; Application.Current.MainWindow = n; n.Show(); timer.Stop(); Close();
+            Ui.Init(Application.Current); var n = new MainWindow("--page=4") { checkedOnce = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = Left, Top = Top, Width = ActualWidth, Height = ActualHeight }; n.version.Text = version.Text; if (offer != null) { n.offer = offer; n.Offer(false); } Application.Current.MainWindow = n; n.Show(); timer.Stop(); Close();
         }
         bool checkedOnce;
 
         void TweakPage(List<Tweak> all, bool speed)
         {
             var g = Group(); var none = new List<StartupItem>();
-            foreach (var x in all)
+            foreach (var x in all.Where(t => Hit(t.Title, t.Desc)))
             {
                 var t = x; var tag = Tag("");
                 if (t.IsSet && !t.Applied) { Row(g, t.Title, t.Desc, Tag("Windows already does this")); continue; }
@@ -303,7 +323,7 @@ namespace Remixer
             Title2("Free up memory"); var g = Group(); Row(g, "Looking at what uses it\u2026", null);
             Task.Run(() => new { others = Native.OtherSessions(), start = Core.ListStartup().Where(i => i.Enabled && i.Hint != "Keep on").ToList(), apps = Core.ListApps() }).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
             {
-                if (page != 0 || !list.Children.Contains((UIElement)g.Parent)) return; g.Children.Clear(); if (t.IsFaulted) { Row(g, "Couldn\u2019t look at what uses it", "Open this page again to retry."); return; }
+                if (page != 0 || find != null || !list.Children.Contains((UIElement)g.Parent)) return; g.Children.Clear(); if (t.IsFaulted) { Row(g, "Couldn\u2019t look at what uses it", "Open this page again to retry."); return; }
                 foreach (var x in t.Result.others)
                 {
                     var o = x; Row(g, o.Name + " is still signed in", o.Programs + " programs run in the background for that account, using about " + (o.Bytes / 1048576).ToString("N0") + " MB.", Act("Sign out", "Sign out " + o.Name, () =>
@@ -320,7 +340,7 @@ namespace Remixer
         {
             Head("Debloat", "Take out what Windows adds and you never asked for.", false, "Turn on recommended"); TweakPage(Core.DebloatPage, true);
             Title2("Apps that came with Windows"); var g = Group(); Row(g, "Looking\u2026", null); var mine = g;
-            Task.Run(() => Core.ListBloat()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (page != 7 || !list.Children.Contains((UIElement)mine.Parent)) return; mine.Children.Clear(); if (t.IsFaulted) Row(mine, "Couldn\u2019t read the list", "Open this page again to retry."); else BloatRows(mine, t.Result); })));
+            Task.Run(() => Core.ListBloat()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (page != 6 || !list.Children.Contains((UIElement)mine.Parent)) return; mine.Children.Clear(); if (t.IsFaulted) Row(mine, "Couldn\u2019t read the list", "Open this page again to retry."); else BloatRows(mine, t.Result); })));
         }
         void BloatRows(StackPanel g, List<Core.Bloat> apps)
         {
@@ -340,30 +360,87 @@ namespace Remixer
             Row(Group(), "Uninstall the app", "Undoes everything first, then deletes the app.", b);
         }
 
+        // Everything in the app that matches, ready to use right here, and the pages of Settings that do.
+        void Search(string q)
+        {
+            find = q; Head("Search", "What matches \u201c" + q + "\u201d.", false, null); var g = Group();
+            for (int i = 0; i < navs.Count; i++) { int n = i; var name = AutomationProperties.GetName(navs[i]); if (Hit(name, n == 2 ? "memory ram processor close apps game time" : n == 4 ? "style desktop wallpaper theme" : null)) Row(g, name, null, Act("Open", "Open " + name, () => { if (n == page) Show(n); else navs[n].IsChecked = true; })); }
+            Customize(); TweakPage(Core.Speed, true); status.Text = "";
+            g = Group(); foreach (var x in Link.All.Where(l => Hit(l.Name, l.Words))) { var l = x; Row(g, l.Name, "In Settings", Act("Open", "Open " + l.Name, l.Open)); }
+            foreach (var b in list.Children.OfType<Border>().Where(b => b.Child is StackPanel && ((StackPanel)b.Child).Children.Count == 0).ToList()) list.Children.Remove(b);
+            if (list.Children.Count == 0) list.Children.Add(Ui.T("Nothing matches. Try another word.", 14, Ui.Dim));
+        }
+
+        void Customize()
+        {
+            Wallpapers(); Title2("Desktop"); TweakPage(Core.Look, false); var g = Group();
+            Pick(g, "Desktop icons", "Big fits 8 by 4, Medium 12 by 6, Small 16 by 8. Needs Tidy desktop.", "cells", "Big", "Medium", "Small");
+            Title2("Colours"); g = Group(); Pick(g, "Colour", null, "colour", Ui.Accents.Keys.ToArray()); Pick(g, "Light or dark", null, "theme", "Match Windows", "Light", "Dark"); Pick(g, "Clock", null, "clock", "12 hour", "24 hour");
+            Title2("Dock and top bar"); g = Group(); Pick(g, "Dock size", null, "dock", "Small", "Medium", "Large"); Pick(g, "Icons grow when you point", null, "grow", "Off", "A bit", "Lots"); Pick(g, "Dock slides away", null, "tuck", "Never", "When covered", "Always"); Pick(g, "Dock glass", null, "plate", "Clear", "Frosted", "Solid"); Pick(g, "Start logo", null, "logo", "Windows", "Remixer"); Pick(g, "Top bar", null, "bar", "Show", "Hide"); Pick(g, "Battery number", null, "batt", "Show", "Hide");
+            Title2("Use the custom or the Windows one"); g = Group(); Pick(g, "Start menu", "Also opens with the Windows key.", "start", "Custom", "Windows"); Pick(g, "Files", "Also opens with Win+E.", "files", "Custom", "Windows"); Pick(g, "Settings app", "Opens with Win+I.", "settings", "Custom", "Windows"); Pick(g, "Task Manager app", "Opens with Ctrl+Shift+Esc.", "tasks", "Custom", "Windows");
+            Title2("Windows File Explorer"); TweakPage(Core.Explorer, false);
+        }
+        void Wallpapers()
+        {
+            if (!Hit("Wallpaper", "background picture")) return; Title2("Wallpaper"); var g = Group(); Action<string> use = f => { if (!busy) Work("Changing the wallpaper\u2026", () => Core.SetWallpaper(f) ? null : "Windows couldn\u2019t use that picture.", "Wallpaper changed."); };
+            Row(g, "Wallpaper", "Click one, or use any picture on this PC.", Act("Choose a picture", "Choose a wallpaper", () => { var f = Kit.Picture(this); if (f != null) use(f); })); var w = new WrapPanel { Margin = new Thickness(12, 0, 8, 10) }; g.Children.Add(w);
+            // Small copies only, one by one in the background.
+            Task.Run(() => { foreach (var x in Core.Wallpapers()) try { var f = x; var p = new BitmapImage(); p.BeginInit(); p.UriSource = new Uri(f); p.DecodePixelWidth = 200; p.CacheOption = BitmapCacheOption.OnLoad; p.EndInit(); p.Freeze(); Dispatcher.BeginInvoke((Action)(() => { var b = new Button { Style = (Style)FindResource("Tile"), Content = new Border { Width = 128, Height = 74, CornerRadius = new CornerRadius(10), Background = new ImageBrush(p) { Stretch = Stretch.UniformToFill } } }; AutomationProperties.SetName(b, "Wallpaper " + System.IO.Path.GetFileName(f)); b.Click += (s, e) => use(f); w.Children.Add(b); })); } catch { } });
+        }
+
+        // ---- Our own Task Manager. The rows stay and only their numbers change, and nothing moves while you point at the list.
+        class Line { public FrameworkElement Box; public TextBlock Info, Cpu, Mem; public Core.Running R; }
+        bool cpuFirst, asking; readonly Dictionary<string, Line> lines = new Dictionary<string, Line>(); StackPanel apps, parts; TextBlock rest;
+        void TaskPage()
+        {
+            Head("Task Manager", "Everything that runs now. Close what you don\u2019t need before you play.", true, null); lines.Clear(); status.Text = "Looking at what\u2019s running\u2026";
+            parts = Group(); Row(Group(), "Biggest first", null, Kit.Choose("Sort by", cpuFirst ? "Processor" : "Memory", new[] { "Memory", "Processor" }, t => { cpuFirst = t == "Processor"; Tasks(); }));
+            apps = Group(); rest = Ui.T("", 13, Ui.Dim); rest.Margin = new Thickness(18, 0, 18, 12); list.Children.Add(rest); Row(Group(), "The one from Windows", "With graphs, services and more.", Act("Open", "Open the Windows Task Manager", () => Core.Open("taskmgr.exe"))); Tasks();
+        }
+        void Tasks()
+        {
+            if (asking) return; asking = true; Task.Run(() => Core.ListRunning()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
+            {
+                asking = false; if (page != 2 || find != null) return; if (t.IsFaulted) { status.Text = "Windows didn\u2019t answer. It tries again by itself."; return; } if (status.Text.StartsWith("Looking")) status.Text = "If an app asks you to save, it stays open until you do.";
+                Parts(t.Result); if (apps.IsMouseOver && apps.Children.Count > 0) { foreach (var r in t.Result) { Line l; if (lines.TryGetValue(r.Key, out l)) Fill(l, r); } return; }
+                var top = t.Result.OrderByDescending(r => cpuFirst ? r.Cpu : 0).ThenByDescending(r => r.Bytes).Take(40).ToList(); var small = t.Result.Except(top).ToList(); rest.Text = small.Count == 0 ? "" : small.Count + " small ones use " + Pc.Size(small.Sum(r => r.Bytes)) + " together.";
+                for (int i = 0; i < top.Count; i++) { Line l; if (!lines.TryGetValue(top[i].Key, out l)) lines[top[i].Key] = l = Make(top[i]); Fill(l, top[i]); if (i < apps.Children.Count && apps.Children[i] == l.Box) continue; apps.Children.Remove(l.Box); apps.Children.Insert(i, l.Box); }
+                while (apps.Children.Count > top.Count) apps.Children.RemoveAt(apps.Children.Count - 1); foreach (var k in lines.Keys.Except(top.Select(r => r.Key)).ToList()) lines.Remove(k);
+            })));
+        }
+        Line Make(Core.Running r)
+        {
+            var l = new Line { R = r, Cpu = Tag(""), Mem = Tag("") }; l.Cpu.Width = 52; l.Mem.Width = 76; l.Cpu.TextAlignment = l.Mem.TextAlignment = TextAlignment.Right; l.Mem.Margin = new Thickness(0, 0, 10, 0); var s = new StackPanel(); l.Box = s; bool ours = string.Equals(r.Path, Core.Exe, StringComparison.OrdinalIgnoreCase);
+            var b = Act("Close", "Close " + r.Name, () => { if (!busy) CloseIt(l.R); }); b.Width = 72; if (r.System || ours) b.Visibility = Visibility.Hidden; // Windows needs its own to keep going
+            Row(s, r.Name, " ", l.Cpu, l.Mem, b); l.Info = (TextBlock)((StackPanel)((DockPanel)s.Children[0]).Children.OfType<StackPanel>().Last()).Children[1]; return l;
+        }
+        static void Fill(Line l, Core.Running r) { l.R = r; l.Cpu.Text = (r.Cpu < 0.05 ? "0" : r.Cpu.ToString("0.0")) + "%"; l.Mem.Text = (r.Bytes / 1048576.0).ToString("N0") + " MB"; l.Info.Text = r.File + (r.Pids.Count > 1 ? "  \u00b7  " + r.Pids.Count + " processes" : "") + (r.System ? "  \u00b7  part of Windows or another account" : ""); }
+        void CloseIt(Core.Running r)
+        {
+            bool stuck = false; Work("Closing " + r.Name + "\u2026", () => { stuck = Core.CloseApps(new List<Core.AppGroup> { new Core.AppGroup { Name = r.Name, Path = r.Path, Pids = r.Pids } }).Count > 0; return stuck ? r.Name + " is still open. Check it for a save prompt." : null; }, r.Name + " is closed.", () =>
+            {
+                Tasks(); if (stuck && Bars.Confirm(r.Name + " didn\u2019t close.\n\nEnd it now? Work you didn\u2019t save in it is lost.")) Core.End(r);
+            });
+        }
+        // Where the memory goes, as one bar.
+        void Parts(List<Core.Running> all)
+        {
+            var m = Native.Memory(); double total = m.ullTotalPhys, free = m.ullAvailPhys, mine = all.Where(r => !r.System).Sum(r => (double)r.Bytes), win = all.Where(r => r.System).Sum(r => (double)r.Bytes), other = Math.Max(0, total - free - mine - win);
+            var names = new[] { "Your apps", "Windows", "Drivers, graphics and shared", "Free" }; var size = new[] { mine, win, other, free }; var tint = new[] { Ui.Accent, Ui.Pick("#E8860C", "#E8860C"), Ui.Pick("#7C7C82", "#8E8E93"), Ui.Track };
+            var bar = new Grid { Height = 12, Margin = new Thickness(18, 16, 18, 10) }; var key = new WrapPanel { Margin = new Thickness(18, 0, 18, 12) }; parts.Children.Clear();
+            for (int i = 0; i < 4; i++) { bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, size[i]), GridUnitType.Star) }); var b = new Border { Background = tint[i], CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, i < 3 ? 2 : 0, 0) }; Grid.SetColumn(b, i); bar.Children.Add(b); key.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = tint[i], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) }); var t = Ui.T(names[i] + " " + Pc.Size(size[i]), 13); t.Margin = new Thickness(0, 0, 18, 0); key.Children.Add(t); }
+            parts.Children.Add(bar); parts.Children.Add(key);
+        }
+
         void Show(int p)
         {
-            page = p; var none = new List<Tweak>();
+            find = null; box.Text = ""; page = p; var none = new List<Tweak>();
             if (p == 0) { Head("Speed", "Make Windows lighter so games run smoother.", true, "Turn on recommended"); FreeRows(); Title2("Lighter Windows"); TweakPage(Core.SpeedPage, true); }
-            else if (p == 7) DebloatPage();
-            else if (p == 3)
-            {
-                Head("Desktop", "Swap the Windows look for a glass one. Apps you pin to the taskbar show up in the Dock.", false, "Turn on recommended"); TweakPage(Core.Look, false);
-                Title2("Windows File Explorer"); var keep = commit; TweakPage(Core.Explorer, false); commit = keep;
-            }
+            else if (p == 6) DebloatPage();
             else if (p == 4)
             {
-                Head("Style", "Make it yours. Changes show up right away.", false, "Reset style"); var g = Group();
-                Pick(g, "Colour", null, "colour", Ui.Accents.Keys.ToArray()); Pick(g, "Light or dark", null, "theme", "Match Windows", "Light", "Dark"); Pick(g, "Clock", null, "clock", "12 hour", "24 hour");
-                Title2("Dock and top bar"); g = Group(); Pick(g, "Dock size", null, "dock", "Small", "Medium", "Large"); Pick(g, "Icons grow when you point", null, "grow", "Off", "A bit", "Lots"); Pick(g, "Dock slides away", null, "tuck", "Never", "When covered", "Always"); Pick(g, "Dock glass", null, "plate", "Clear", "Frosted", "Solid"); Pick(g, "Start logo", null, "logo", "Windows", "Remixer"); Pick(g, "Top bar", null, "bar", "Show", "Hide"); Pick(g, "Battery number", null, "batt", "Show", "Hide");
-                Title2("Use the custom or the Windows one"); g = Group(); Pick(g, "Start menu", "Also opens with the Windows key.", "start", "Custom", "Windows"); Pick(g, "Files", "Also opens with Win+E.", "files", "Custom", "Windows");
-                status.Text = Core.BarsRunning ? "Drag any app or folder onto the Dock to keep it there." : "Turn on Glass desktop on the Desktop page to see the Dock."; commit = () => { Opt.Reset(); Restyle(true); };
-            }
-            else if (p == 5)
-            {
-                Head("PC settings", "The everyday ones are here. The rest is in Settings, also in the top bar menu.", false, null); var g = Group(); Row(g, "Sound and screen", null); g.Children.Clear();
-                foreach (var x in new[] { Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 340), Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 340) }) { x.Margin = new Thickness(18, 10, 18, 10); g.Children.Add(x); }
-                var tag = Tag(""); Row(g, "Dark mode", "For Windows and your apps.", tag, Switch("Dark mode", () => Hardware.DarkMode, tag, on => on ? "On" : "Off", want => { Hardware.DarkMode = want; Core.ReloadBars(); return null; }, want => want ? "Dark mode is on." : "Dark mode is off."));
-                g = Group(); foreach (var x in Link.All) { var l = x; var b = new Button { Style = (Style)FindResource("Small"), Content = "Open" }; AutomationProperties.SetName(b, "Open " + l.Name); b.Click += (s, e) => l.Open(); Row(g, l.Name, null, b); }
+                Head("Customize", "Make it yours. Changes show up right away.", false, "Reset style"); Customize();
+                status.Text = Core.BarsRunning ? "Drag any app or folder onto the Dock to keep it there. Drag its icons to move them." : "Turn on Glass desktop to see the Dock."; commit = () => { Opt.Reset(); Restyle(true); };
             }
             else if (p == 1)
             {
@@ -378,23 +455,7 @@ namespace Remixer
                         want => name + (want ? " will open when you sign in." : " won\u2019t open when you sign in.")));
                 }
             }
-            else if (p == 2)
-            {
-                Head("Game time", "Close what you don\u2019t need before you play. The biggest memory users are at the top.", true, null); status.Text = "Looking at what\u2019s open\u2026";
-                Task.Run(() => Core.ListApps()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
-                {
-                    if (page != 2) return; list.Children.Clear();
-                    if (t.IsFaulted || t.Result.Count == 0) { if (status.Text.StartsWith("Looking")) status.Text = ""; list.Children.Add(Ui.T("Nothing extra is running. You\u2019re ready to play.", 14, Ui.Dim)); return; }
-                    if (status.Text.StartsWith("Looking")) status.Text = "If an app asks you to save, it stays open until you do.";
-                    var g = Group();
-                    foreach (var x in t.Result)
-                    {
-                        var a = x; var b = new Button { Style = (Style)FindResource("Small"), Content = "Close" }; AutomationProperties.SetName(b, "Close " + a.Name);
-                        b.Click += (s, e) => { if (!busy) Work("Closing " + a.Name + "\u2026", () => Core.CloseApps(new List<Core.AppGroup> { a }).Count == 0 ? null : a.Name + " is still open. Check it for a save prompt.", a.Name + " is closed."); };
-                        Row(g, a.Name, a.File + (a.Pids.Count > 1 ? "  \u00b7  " + a.Pids.Count + " processes" : ""), Tag((a.Bytes / 1048576).ToString("N0") + " MB"), b);
-                    }
-                })));
-            }
+            else if (p == 2) TaskPage();
             else
             {
                 Head("Undo", "Changed your mind? This puts back everything the Remixer changed, and nothing else.", false, "Undo everything");

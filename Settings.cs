@@ -35,6 +35,7 @@ namespace Remixer
         {
             Button b = null; b = Small(now + "  \u25BE", name + ": " + now, () => { var m = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom }; foreach (var x in options) { var o = x; m.Items.Add(Bars.Item(o, () => { b.Content = o + "  \u25BE"; AutomationProperties.SetName(b, name + ": " + o); pick(o); })); } m.IsOpen = true; }); return b;
         }
+        public static string Picture(Window owner) { var d = new OpenFileDialog { Title = "Choose a wallpaper", Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" }; return d.ShowDialog(owner) == true ? d.FileName : null; }
         public static CheckBox Switch(string name, Func<bool> get, Action<bool> set) { var c = new CheckBox { Style = (Style)Application.Current.FindResource("Toggle"), IsChecked = get(), Margin = new Thickness(12, 0, 0, 0) }; AutomationProperties.SetName(c, name); c.Click += (s, e) => { try { set(c.IsChecked == true); } catch { } c.IsChecked = get(); }; return c; }
         // Asks something in a window of our own. Gives null for no, otherwise "" or the typed text. After `seconds` it counts as no.
         public static string Ask(Window owner, string text, bool typed, string yes = "OK", string no = "Cancel", int seconds = 0)
@@ -46,6 +47,19 @@ namespace Remixer
             if (seconds > 0) { var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; n.Content = no + " (" + seconds + ")"; t.Tick += (o, e) => { n.Content = no + " (" + --seconds + ")"; if (seconds <= 0) w.Close(); }; w.Closed += (o, e) => t.Stop(); t.Start(); }
             if (typed) w.Loaded += (o, e) => b.Focus(); w.ShowDialog(); return r;
         }
+    }
+
+    // "Do you want to update right now?", used by the app and by the Dock.
+    public class UpdateAsk : Border
+    {
+        readonly TextBlock note; readonly StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        public UpdateAsk(Updater.Info i, Action yes, Action no)
+        {
+            Width = 320; Background = Ui.Solid; BorderBrush = Ui.Track; BorderThickness = new Thickness(1); CornerRadius = new CornerRadius(20); Padding = new Thickness(20, 16, 20, 18); var s = new StackPanel(); Child = s;
+            s.Children.Add(Ui.T("Do you want to update right now?", 15, null, FontWeights.SemiBold)); s.Children.Add(note = Ui.T("Version " + i.Version + " is ready. It takes a few seconds.", 13, Ui.Dim)); note.Margin = new Thickness(0, 3, 0, 0);
+            var y = new Button { Style = (Style)Application.Current.FindResource("Primary"), Content = "Update now" }; AutomationProperties.SetName(y, "Update now"); y.Click += (o, e) => yes(); buttons.Children.Add(y); buttons.Children.Add(Kit.Small("Not now", "Not now", no)); s.Children.Add(buttons);
+        }
+        public void Say(string text, bool canPress) { note.Text = text; buttons.IsEnabled = canPress; }
     }
 
     // What the Settings pages read and change. All of it is per user and needs no admin.
@@ -320,8 +334,8 @@ namespace Remixer
         void LookPage()
         {
             var g = Group(); Kit.Row(g, "Dark mode", "For Windows and your apps.", Kit.Switch("Dark mode", () => Hardware.DarkMode, on => { Hardware.DarkMode = on; Core.ReloadBars(); status.Text = "This window changes the next time you open it."; }));
-            Kit.Row(g, "Wallpaper", "Any picture on this PC.", Kit.Small("Choose", "Choose a wallpaper", () => { var d = new OpenFileDialog { Title = "Choose a wallpaper", Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" }; if (d.ShowDialog(this) == true) status.Text = Native.SystemParametersInfo(20, 0, d.FileName, 3) ? "Wallpaper changed." : "Windows couldn\u2019t use that picture."; }));
-            Kit.Row(g, "Dock, top bar and colours", "The look of the Remixer.", Kit.Small("Open", "Open the Remixer style", () => Core.Open(Core.Exe, "--page=4"))); Rest("Themes", "ms-settings:themes", "Windows colours", "ms-settings:colors", "Lock screen", "ms-settings:lockscreen", "Fonts", "ms-settings:fonts");
+            Kit.Row(g, "Wallpaper", "Any picture on this PC.", Kit.Small("Choose", "Choose a wallpaper", () => { var f = Kit.Picture(this); if (f != null) status.Text = Core.SetWallpaper(f) ? "Wallpaper changed." : "Windows couldn\u2019t use that picture."; }));
+            Kit.Row(g, "Dock, top bar, desktop and colours", "The Customize page of the Remixer.", Kit.Small("Open", "Open Customize", () => Core.Open(Core.Exe, "--page=4"))); Rest("Themes", "ms-settings:themes", "Windows colours", "ms-settings:colors", "Lock screen", "ms-settings:lockscreen", "Fonts", "ms-settings:fonts");
         }
 
         void AppsPage()
