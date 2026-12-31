@@ -1,9 +1,9 @@
 # The Files app, one feature at a time. Uses the helpers in test.ps1.
-$d = "$env:TEMP\rxfiles"; Remove-Item $d -Recurse -Force -ea 0; mkdir "$d\sub\inner", "$d\empty" -Force | Out-Null; 'a' > "$d\a.txt"; 'b' > "$d\b2.txt"; 'b' > "$d\b10.txt"; 'x' * 5000 > "$d\big.log"; 'deep' > "$d\sub\inner\deepfile.txt"; Copy-Item wall.jpg "$d\photo.jpg"
+$ErrorActionPreference = 'Continue'; $d = "$env:TEMP\rxfiles"; Remove-Item $d -Recurse -Force -ea 0; mkdir "$d\sub\inner", "$d\empty" -Force | Out-Null; 'a' > "$d\a.txt"; 'b' > "$d\b2.txt"; 'b' > "$d\b10.txt"; 'x' * 5000 > "$d\big.log"; 'deep' > "$d\sub\inner\deepfile.txt"; Copy-Item wall.jpg "$d\photo.jpg"
 $auto = [Windows.Automation.AutomationElement]; function Prop($p, $v) { New-Object Windows.Automation.PropertyCondition $p, $v }
 function Win { $f = Get-Process FabiosWindowsRemixer -ea 0 | ? MainWindowTitle -like 'Files - *' | select -First 1; if ($f) { $auto::FromHandle($f.MainWindowHandle) } }
-function Rows { @((Win).FindAll('Descendants', (Prop $auto::ControlTypeProperty $T::ListItem)) | % { $_.Current.Name }) }
-function Pick($n) { $e = (Win).FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (Prop $auto::ControlTypeProperty $T::ListItem), (Prop $auto::NameProperty $n))); if (!$e) { "no row $n"; return }; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + 60)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -m 400 }
+function Rows { $w = Win; if (!$w) { return }; @($w.FindAll('Descendants', (Prop $auto::ControlTypeProperty $T::ListItem)) | % { $_.Current.Name }) }
+function Pick($n) { $w = Win; if (!$w) { "no window for $n"; return }; $e = $w.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (Prop $auto::ControlTypeProperty $T::ListItem), (Prop $auto::NameProperty $n))); if (!$e) { "no row $n"; return }; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + 60)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -m 400 }
 function Press($n) { $e = Ui $n $T::Button; if ($e) { $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -m 900 } else { "no button $n" } }
 function RightClick($n) { Pick $n; [W]::mouse_event(8, 0, 0, 0, 0); [W]::mouse_event(16, 0, 0, 0, 0); Start-Sleep -m 900 }
 function MenuPick($n) { $e = Ui $n $T::MenuItem; if ($e) { $r = $e.Current.BoundingRectangle; Click ([int]($r.X + 30)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -m 900 } else { "no menu item $n"; Keys '{ESC}' } }

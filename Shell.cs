@@ -118,12 +118,14 @@ namespace Remixer
         protected virtual void Hidden() { }
         void Enter()
         {
+            var mode = Environment.GetEnvironmentVariable("RX_POP"); if (mode == "cache" && root.CacheMode == null) root.CacheMode = new BitmapCache(Ui.Scale); if (mode == "none") { root.Opacity = 1; move.Y = 0; }
             closing = false; Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
-            root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(90))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            if (mode == "none") return; root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(90))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         }
         public void Shut()
         {
             if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow;
+            if (Environment.GetEnvironmentVariable("RX_POP") == "none") { if (Stays) { Hide(); Hidden(); } else Close(); return; }
             var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(70)); a.Completed += (s, e) => { if (!closing) return; if (Stays) { Hide(); Hidden(); } else Close(); }; root.BeginAnimation(OpacityProperty, a);
         }
         public static void Toggle<T>(Func<T> make) where T : Pop
