@@ -89,8 +89,8 @@ namespace Remixer
         }
 
         // Windows moves the icons around for a moment after the screen changes, so this waits for it to finish, and looks once more.
-        static int turn; static bool onDesk;
-        static async void LayDesk() { int n = ++turn; foreach (var ms in new[] { 1500, 4000 }) { await System.Threading.Tasks.Task.Delay(ms); if (n != turn || full) return; Icons.Run(() => { if (Desk.On) Desk.Lay(); }); } }
+        static int turn; static bool onDesk, settling; // settling: Windows itself is moving icons, so that is not you
+        static async void LayDesk() { int n = ++turn; settling = true; foreach (var ms in new[] { 1500, 4000 }) { await System.Threading.Tasks.Task.Delay(ms); if (n != turn || full) return; Icons.Run(() => { if (Desk.On) Desk.Lay(); }); } settling = false; }
         static bool restart; static volatile bool updated;
 
         static void Tick()
@@ -100,10 +100,10 @@ namespace Remixer
             // A maximised window with a title bar can also reach past every edge, but that is not full screen.
             bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); LayDesk(); } }
             if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
             // On the desktop, and as you leave it: an icon you dropped goes into its cell. Not while a mouse button is down.
-            bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if ((was && !onDesk || onDesk && tick % 7 == 3) && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) Icons.Run(() => { if (Desk.On) Desk.Lay(false); });
+            bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if (!settling && (was && !onDesk || onDesk && tick % 7 == 3) && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) Icons.Run(() => { if (Desk.On) Desk.Lay(false); });
             if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.

@@ -25,7 +25,7 @@ namespace Remixer
         interface IView
         {
             void A(); void B(); void C(); [PreserveSig] int Item(int i, out IntPtr id); [PreserveSig] int ItemCount(uint flags, out int n); void F(); void G(); void H();
-            [PreserveSig] int GetItemPosition(IntPtr id, out Native.POINT p); void J(); void K(); void L(); void M(); [PreserveSig] int SelectAndPositionItems(int n, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] ids, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] Native.POINT[] at, uint flags);
+            [PreserveSig] int GetItemPosition(IntPtr id, out Native.POINT p); [PreserveSig] int GetSpacing(ref Native.POINT p); void K(); void L(); void M(); [PreserveSig] int SelectAndPositionItems(int n, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] ids, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] Native.POINT[] at, uint flags);
             void O(); void P(); void Q(); void R(); void S(); void T(); void U(); [PreserveSig] int SetCurrentFolderFlags(uint mask, uint flags); [PreserveSig] int GetCurrentFolderFlags(out uint flags);
             void X(); void Y(); void Z(); [PreserveSig] int GetItem(int i, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); void A2(); void B2(); void C2(); void D2(); void E2(); [PreserveSig] int SetViewModeAndIconSize(int mode, int size); [PreserveSig] int GetViewModeAndIconSize(out int mode, out int size);
         }
@@ -33,7 +33,7 @@ namespace Remixer
 
         const string Cells = Core.AppKey + "\\Desktop";
         const uint AutoArrange = 1, Snap = 4;
-        static readonly object gate = new object(); static string laid;
+        static readonly object gate = new object();
         class Spot { public IntPtr Id; public string Name; public Native.POINT At; }
         class Shape
         {
@@ -77,7 +77,7 @@ namespace Remixer
             {
                 var v = View(); var icons = Read(v); try
                 {
-                    var s = For(icons.Count); all = all || laid != s.ToString(); var free = new List<string>(); for (int c = 0; c < s.Cols; c++) for (int r = 0; r < s.Rows; r++) free.Add(c + "," + r);
+                    var s = For(icons.Count); all = all || Core.Read(Registry.CurrentUser, Cells, "for") as string != s.ToString(); var free = new List<string>(); for (int c = 0; c < s.Cols; c++) for (int r = 0; r < s.Rows; r++) free.Add(c + "," + r);
                     if (all) { v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, s.Icon); }
                     var cell = new Dictionary<Spot, string>(); var order = icons.OrderBy(x => x.At.X).ThenBy(x => x.At.Y).ToList();
                     using (var k = Registry.CurrentUser.CreateSubKey(Cells + "\\" + s.Cols))
@@ -85,7 +85,7 @@ namespace Remixer
                         foreach (var x in order) { var at = k.GetValue(x.Name) as string; if (at != null && (all || Near(s.At(at), x.At)) && free.Remove(at)) cell[x] = at; }
                         foreach (var x in order) if (!cell.ContainsKey(x) && free.Count > 0) { cell[x] = all ? free[0] : free.OrderBy(f => Far(s.At(f), x.At)).First(); free.Remove(cell[x]); k.SetValue(x.Name, cell[x]); }
                     }
-                    var move = cell.Keys.Where(x => all || !Near(s.At(cell[x]), x.At)).ToList(); Put(v, move, move.Select(x => s.At(cell[x])).ToList()); laid = s.ToString();
+                    var move = cell.Keys.Where(x => all || !Near(s.At(cell[x]), x.At)).ToList(); Put(v, move, move.Select(x => s.At(cell[x])).ToList()); using (var k = Registry.CurrentUser.CreateSubKey(Cells)) k.SetValue("for", s.ToString()); // the app and the Dock both need to know
                 }
                 finally { Free(icons); }
             }
@@ -97,7 +97,7 @@ namespace Remixer
 
         public static void TurnOn(RegistryKey b)
         {
-            if (b.GetValue("size") == null) { var v = View(); uint f; v.GetCurrentFolderFlags(out f); b.SetValue("flags", (int)(f & (AutoArrange | Snap))); b.SetValue("spots", Spots()); b.SetValue("size", IconSize); }
+            if (b.GetValue("size") == null) { var v = View(); uint f; v.GetCurrentFolderFlags(out f); b.SetValue("flags", (int)(f & (AutoArrange | Snap))); var gap = new Native.POINT(); v.GetSpacing(ref gap); b.SetValue("gap", gap.X + "|" + gap.Y); b.SetValue("spots", Spots()); b.SetValue("size", IconSize); }
             Lay();
         }
         public static void TurnOff(RegistryKey b)
@@ -106,7 +106,9 @@ namespace Remixer
                 {
                     var v = View(); v.SetCurrentFolderFlags(AutoArrange | Snap, 0); v.SetViewModeAndIconSize(1, (int)b.GetValue("size"));
                     var was = (b.GetValue("spots") as string[] ?? new string[0]).Select(x => x.Split(new[] { '|' }, 3)).GroupBy(x => x[2]).ToDictionary(x => x.Key, x => new Native.POINT { X = int.Parse(x.First()[0]), Y = int.Parse(x.First()[1]) });
-                    var all = Read(v); try { var l = all.Where(x => was.ContainsKey(x.Name)).ToList(); Put(v, l, l.Select(x => was[x.Name]).ToList()); } finally { Free(all); }
+                    // Windows spaces its own grid a little differently after a size change, so the places stretch along with it.
+                    var gap = new Native.POINT(); v.GetSpacing(ref gap); var old = (b.GetValue("gap") as string ?? "0|0").Split('|').Select(int.Parse).ToArray(); double kx = old[0] > 0 && gap.X > 0 ? (double)gap.X / old[0] : 1, ky = old[1] > 0 && gap.Y > 0 ? (double)gap.Y / old[1] : 1;
+                    var all = Read(v); try { var l = all.Where(x => was.ContainsKey(x.Name)).ToList(); Put(v, l, l.Select(x => new Native.POINT { X = (int)(was[x.Name].X * kx), Y = (int)(was[x.Name].Y * ky) }).ToList()); } finally { Free(all); }
                     v.SetCurrentFolderFlags(AutoArrange | Snap, (uint)(int)b.GetValue("flags"));
                 }
                 catch (Exception) { } // no desktop to put back, so undo and uninstall must still go on
