@@ -17,7 +17,7 @@ function Bars { @(Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemi
 function Ui($name, $type) { $r = [Windows.Automation.AutomationElement]::RootElement; $c = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $name)), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)); for ($i = 0; $i -lt 20; $i++) { $e = $r.FindFirst('Descendants', $c); if ($e) { return $e }; Start-Sleep -m 300 } }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $T = [Windows.Automation.ControlType]
 function Nav($n) { $e = Ui $n $T::RadioButton; if ($e) { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { Check "page $n" $false }; Start-Sleep 2 }
-function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $p = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern); $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
+function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Sleep 1; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
 Shot '00-before'; $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
 $wall0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; $dvr0 = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled
 
@@ -25,20 +25,22 @@ $p = Start-Process $exe -PassThru; Start-Sleep 7; Check 'app opens' (!$p.HasExit
 Check 'nothing on at first' (!(Test-Path "$k\Backup"))
 Flip 'Stop background game recording'; Check 'switch turns on' ((Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled -eq 0)
 Flip 'Stop background game recording'; Check 'switch turns back off' ((Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled -eq $dvr0)
-Flip 'Turn off Widgets'; Check 'admin switch turns on' ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests -eq 0)
+Flip 'Keep browsers near 1 GB'; Check 'browser limit turns on' ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).TotalMemoryLimitMb -eq 1024)
+Nav 'Debloat'; Shot '01b-debloat'; Flip 'Turn off Widgets'; Check 'admin switch turns on' ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests -eq 0)
+$hub = 'Microsoft.WindowsFeedbackHub'; if (Get-AppxPackage $hub) { $e = Ui 'Remove Feedback Hub' $T::Button; if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); for ($i = 0; $i -lt 30 -and (Get-AppxPackage $hub); $i++) { Start-Sleep 1 } }; Check 'debloat removes an app' (!(Get-AppxPackage $hub)); Start-Sleep 2; Shot '01c-removed' } else { 'no Feedback Hub here, removal not tested' }
 Nav 'Startup apps'; Shot '02-startup'; Nav 'Game time'; Start-Sleep 2; Shot '03-game'; Nav 'PC settings'; Shot '04-settings'; Nav 'Style'; Shot '05-style'
 Nav 'Desktop'; Flip 'Glass desktop'; Start-Sleep 5; Check 'dock process runs' ((Bars) -eq 1); Flip 'Remix wallpaper'; Shot '06-desktop'
 $p.CloseMainWindow() | Out-Null; Start-Sleep 3; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1; Shot '07-glass'
 if ($tray -ne 0) { $seen = 0; 1..30 | % { [W]::SetCursorPos([int]($b.Width * $_ / 31), $b.Height - 1) | Out-Null; Start-Sleep -m 150; $a = [W]::GetWindowLong($tray, -20); if ([W]::IsWindowVisible($tray) -and !($a -band 0x80000)) { $seen++ } }; Check "taskbar stays away at the bottom edge ($seen)" ($seen -eq 0); Shot '08-edge' }
 Start-Process $exe '--files', "$env:USERPROFILE"; Start-Sleep 5; Shot '09-files'; $f = Get-Process FabiosWindowsRemixer | ? MainWindowTitle -like 'Files - *'; Check 'files opens' ($f -ne $null); if ($f) { Stop-Process -Id $f.Id }
-[W]::keybd_event(0x5B, 0, 0, 0); [W]::keybd_event(0x5B, 0, 2, 0); Start-Sleep 1; Shot '10-winkey-injected'
+[W]::keybd_event(0x5B, 0, 0, 0); [W]::keybd_event(0x5B, 0, 2, 0); Start-Sleep 1; Shot '10-winkey-injected'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 $s = Ui 'Search' $T::Button; if (!$s) { $s = Ui 'Search' $T::Text }; if ($s) { $r = $s.Current.BoundingRectangle; Click ([int]($r.X + 8)) ([int]($r.Y + 6)); Start-Sleep 5; Shot '11-start'; [Windows.Forms.SendKeys]::SendWait('edge'); Start-Sleep 2; Shot '12-search'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 } else { Check 'top bar search' $false }
 Click ($b.Width - 60) 12; Start-Sleep 3; Shot '13-calendar'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; Click ($b.Width - 190) 12; Start-Sleep 3; Shot '14-quick'; [Windows.Forms.SendKeys]::SendWait('{ESC}')
 New-Item "$k\Style" -Force | Out-Null; Set-ItemProperty "$k\Style" theme Dark; Set-ItemProperty "$k\Style" colour Violet
 $p = Start-Process $exe '--page=6' -PassThru; Start-Sleep 6; Shot '15-undo-dark'
 $u = Ui 'Undo everything' $T::Button; if ($u) { $u.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 14 }; Shot '16-undone'
 Check 'undo: no backups left' (!(Get-ChildItem "$k\Backup" -ea 0) -and !(Get-ChildItem 'HKLM:\Software\FabiosWindowsRemixer\Backup' -ea 0)); Check 'undo: dock closed' ((Bars) -eq 0); Check 'undo: wallpaper back' ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -eq $wall0)
-Check 'undo: widgets back' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests); if ($tray -ne 0) { Check 'undo: taskbar back' ([W]::IsWindowVisible($tray)) }
+Check 'undo: browser limit gone' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).TotalMemoryLimitMb); Check 'undo: widgets back' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests); if ($tray -ne 0) { Check 'undo: taskbar back' ([W]::IsWindowVisible($tray)) }
 Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1
 # The Dock gets killed the hard way: the taskbar must come back. Then uninstall from a copy, because it deletes its own file.
 $u = "$env:TEMP\rx\FabiosWindowsRemixer.exe"; mkdir "$env:TEMP\rx" -Force | Out-Null; Copy-Item $exe $u -Force

@@ -24,7 +24,7 @@ namespace Remixer
     public static class Opt
     {
         const string Key = Core.AppKey + "\\Style";
-        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Teal" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" } };
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" } };
         public static string Get(string n) { return Core.Read(Registry.CurrentUser, Key, n) as string ?? Default[n]; }
         public static void Set(string n, string v) { using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(n, v); }
         public static void Reset() { Registry.CurrentUser.DeleteSubKeyTree(Key, false); }
@@ -84,7 +84,7 @@ namespace Remixer
         // A labelled slider that reads its value in the background. It hides itself if this PC doesn't have the control.
         public static FrameworkElement Slider(string name, Func<double> get, Action<double> set, double width)
         {
-            var d = new DockPanel { Margin = new Thickness(0, 6, 0, 6) }; var pct = Ui.T("", 13, Ui.Dim); pct.Width = 42; pct.TextAlignment = TextAlignment.Right; DockPanel.SetDock(pct, Dock.Right); d.Children.Add(pct); var l = Ui.T(name, 14, null, FontWeights.SemiBold); l.Width = 92; l.VerticalAlignment = pct.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(l);
+            var d = new DockPanel { Margin = new Thickness(0, 6, 0, 6) }; var pct = Ui.T("", 13, Ui.Dim); pct.Width = 42; pct.TextAlignment = TextAlignment.Right; DockPanel.SetDock(pct, Dock.Right); d.Children.Add(pct); var l = Glyph.Row(new Border { Child = Glyph.Of(name == "Volume" ? "sound" : "sun", 19, Ui.Text), Margin = new Thickness(0, 0, 9, 0) }, name); ((TextBlock)l.Children[1]).Foreground = Ui.Text; ((TextBlock)l.Children[1]).FontSize = 14; l.Width = 112; l.VerticalAlignment = pct.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(l);
             var s = new Slider { Minimum = 0, Maximum = 100, Width = width, Style = (Style)Application.Current.FindResource("Slide"), IsMoveToPointEnabled = true, IsEnabled = false }; AutomationProperties.SetName(s, name); d.Children.Add(s); bool ready = false, writing = false; double want = -1;
             s.ValueChanged += (o, e) => { pct.Text = Math.Round(s.Value) + "%"; if (!ready) return; want = s.Value; if (writing) return; writing = true; Task.Run(() => { while (want >= 0) { var v = want; want = -1; set(v); } writing = false; }); };
             Task.Run(get).ContinueWith(t => d.Dispatcher.BeginInvoke((Action)(() => { if (t.Result < 0) { d.Visibility = Visibility.Collapsed; return; } s.Value = t.Result; pct.Text = Math.Round(t.Result) + "%"; s.IsEnabled = ready = true; }))); return d;
@@ -104,7 +104,7 @@ namespace Remixer
             Deactivated += (s, e) => Shut(); PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Shut(); };
         }
         void Front() { Activate(); var h = new WindowInteropHelper(this).Handle; Native.ForceForeground(h); }
-        public void Shut() { if (closing) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; Close(); }
+        public void Shut() { if (closing) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; Close(); Ui.Rest(2); }
         public static void Toggle<T>(Func<T> make) where T : Pop
         {
             Pop p; if (open.TryGetValue(typeof(T), out p)) { p.Shut(); return; }
@@ -186,17 +186,17 @@ namespace Remixer
         {
             SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
             var u = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 8) }; s.Children.Add(u);
-            Big(u, "Wi-Fi", "Networks", null, () => { Shut(); Core.Open("ms-availablenetworks:"); }); Big(u, "Bluetooth", "Devices", null, () => { Shut(); Core.Open("ms-settings:bluetooth"); });
-            Big(u, "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
-            Big(u, "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
-            Big(u, "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
+            Big(u, "wifi", "Wi-Fi", "Networks", null, () => { Shut(); Core.Open("ms-availablenetworks:"); }); Big(u, "bluetooth", "Bluetooth", "Devices", null, () => { Shut(); Core.Open("ms-settings:bluetooth"); });
+            Big(u, "moon", "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
+            Big(u, "bolt", "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
+            Big(u, "crop", "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "lock", "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
             s.Children.Add(Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 150)); s.Children.Add(Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 150));
             var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
         }
-        void Big(Panel p, string name, string sub, Func<bool> on, Action a)
+        void Big(Panel p, string icon, string name, string sub, Func<bool> on, Action a)
         {
             var t = new StackPanel(); t.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold }); var st = new TextBlock { FontSize = 12, Opacity = 0.85, Text = sub ?? "" }; t.Children.Add(st);
-            var b = new System.Windows.Controls.Primitives.ToggleButton { Style = (Style)FindResource("Big"), Content = t, IsChecked = on != null && on() }; if (on != null) st.Text = on() ? "On" : "Off"; AutomationProperties.SetName(b, name);
+            var b = new System.Windows.Controls.Primitives.ToggleButton { Style = (Style)FindResource("Big"), Content = Glyph.Row(new Border { Child = Glyph.Of(icon, 20), Margin = new Thickness(0, 0, 11, 0) }, ""), IsChecked = on != null && on() }; ((StackPanel)b.Content).Children.Add(t); if (on != null) st.Text = on() ? "On" : "Off"; AutomationProperties.SetName(b, name);
             b.Click += (s, e) => { try { a(); } catch { } b.IsChecked = on != null && on(); if (on != null) st.Text = on() ? "On" : "Off"; }; p.Children.Add(b);
         }
     }

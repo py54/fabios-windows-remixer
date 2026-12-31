@@ -21,6 +21,7 @@ namespace Remixer
         readonly ListBox view; readonly TextBlock where, status; readonly TextBox find; readonly Stack<string> back = new Stack<string>(), forward = new Stack<string>(); string here; List<Item> all = new List<Item>(); int load;
         readonly Dictionary<string, RadioButton> places = new Dictionary<string, RadioButton>(StringComparer.OrdinalIgnoreCase); bool syncing;
 
+        static readonly Dictionary<string, string> glyph = new Dictionary<string, string> { { "Home", "home" }, { "Desktop", "desktop" }, { "Downloads", "download" }, { "Documents", "doc" }, { "Pictures", "picture" }, { "Music", "music" }, { "Videos", "video" } };
         public FilesWindow(string start)
         {
             Width = 960; Height = 620; MinWidth = 640; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterScreen; Icon = Ui.Logo; Grid main; StackPanel side; Chrome.Dress(this, 200, out side, out main);
@@ -31,25 +32,25 @@ namespace Remixer
 
             foreach (var h in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) main.RowDefinitions.Add(new RowDefinition { Height = h });
             var top = new DockPanel { Margin = new Thickness(20, 38, 20, 8) }; main.Children.Add(top);
-            top.Children.Add(Btn("Back", () => Step(back, forward))); top.Children.Add(Btn("Forward", () => Step(forward, back))); top.Children.Add(Btn("Up", () => { var p = Directory.GetParent(here); if (p != null) Go(p.FullName); }));
+            top.Children.Add(Btn("back", "Back", () => Step(back, forward))); top.Children.Add(Btn("next", "Forward", () => Step(forward, back))); top.Children.Add(Btn("up", "Up", () => { var p = Directory.GetParent(here); if (p != null) Go(p.FullName); }));
             find = new TextBox { Width = 170, FontSize = 14, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(10, 5, 10, 6) }; AutomationProperties.SetName(find, "Filter this folder"); var hint = Ui.T("Filter this folder", 14, Ui.Dim); hint.Margin = new Thickness(13, 0, 0, 0); hint.IsHitTestVisible = false; hint.VerticalAlignment = VerticalAlignment.Center;
             var fg = new Grid(); fg.Children.Add(hint); fg.Children.Add(find); var fb = new Border { Child = fg, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16) }; DockPanel.SetDock(fb, Dock.Right); top.Children.Add(fb); find.TextChanged += (s, e) => { hint.Visibility = find.Text == "" ? Visibility.Visible : Visibility.Hidden; Fill(); };
-            var nf = Btn("New folder", NewFolder); nf.Margin = new Thickness(10, 0, 8, 0); DockPanel.SetDock(nf, Dock.Right); top.Children.Add(nf);
+            var nf = Btn("plus", "New folder", NewFolder); nf.Margin = new Thickness(10, 0, 8, 0); DockPanel.SetDock(nf, Dock.Right); top.Children.Add(nf);
             where = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) }; top.Children.Add(where);
             view = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), SelectionMode = SelectionMode.Extended, ItemContainerStyle = (Style)FindResource("FileRow"), Margin = new Thickness(4) }; ScrollViewer.SetHorizontalScrollBarVisibility(view, ScrollBarVisibility.Disabled); VirtualizingStackPanel.SetIsVirtualizing(view, true); VirtualizingStackPanel.SetVirtualizationMode(view, VirtualizationMode.Standard);
-            var f = new FrameworkElementFactory(typeof(ContentPresenter)); f.AddHandler(LoadedEvent, new RoutedEventHandler((s, e) => { var cp = (ContentPresenter)s; var it = cp.DataContext as Item; if (it != null) cp.Content = Line(it); })); view.ItemTemplate = new DataTemplate { VisualTree = f };
+            var f = new FrameworkElementFactory(typeof(Border)); f.AddHandler(LoadedEvent, new RoutedEventHandler((s, e) => { var b = (Border)s; var it = b.DataContext as Item; if (it != null) b.Child = Line(it); })); view.ItemTemplate = new DataTemplate { VisualTree = f };
             var card = new Border { Child = view, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(20), Margin = new Thickness(20, 4, 20, 0) }; Grid.SetRow(card, 2); main.Children.Add(card);
             status = Ui.T("", 13, Ui.Dim); status.Margin = new Thickness(26, 9, 20, 12); Grid.SetRow(status, 3); main.Children.Add(status);
             view.MouseDoubleClick += (s, e) => { if (Hit(e.OriginalSource) != null) OpenSelected(); }; view.PreviewMouseRightButtonDown += (s, e) => { var c = Hit(e.OriginalSource); if (c == null) view.UnselectAll(); else if (!c.IsSelected) { view.UnselectAll(); c.IsSelected = true; } }; view.MouseRightButtonUp += (s, e) => Menu();
-            PreviewKeyDown += Keys; Activated += (s, e) => { if (here != null) Read(false); };
+            PreviewKeyDown += Keys; Deactivated += (s, e) => Ui.Rest(3); Activated += (s, e) => { if (here != null) Read(false); };
             Go(start != null && Directory.Exists(start) ? start : u);
         }
         static ListBoxItem Hit(object o) { var d = o as DependencyObject; while (d != null && !(d is ListBoxItem)) d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d); return d as ListBoxItem; }
         TextBlock Head(string t) { var h = Ui.T(t, 12, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(14, 12, 0, 4); return h; }
-        void Place(string n, string path) { if (string.IsNullOrEmpty(path) || !Directory.Exists(path) || places.ContainsKey(path)) return; var r = new RadioButton { Style = (Style)FindResource("Nav"), GroupName = "places", Content = new TextBlock { Text = n, TextTrimming = TextTrimming.CharacterEllipsis } }; AutomationProperties.SetName(r, n); r.Checked += (s, e) => { if (!syncing) Go(path); }; places[path] = r; }
+        void Place(string n, string path) { if (string.IsNullOrEmpty(path) || !Directory.Exists(path) || places.ContainsKey(path)) return; var r = new RadioButton { Style = (Style)FindResource("Nav"), GroupName = "places", Content = Glyph.Row(new Border { Child = Glyph.Of(glyph.ContainsKey(n) ? glyph[n] : "drive", 18), Margin = new Thickness(3, 1, 10, 1) }, n) }; AutomationProperties.SetName(r, n); r.Checked += (s, e) => { if (!syncing) Go(path); }; places[path] = r; }
         // Folders go under "Places", drives under "Drives".
         void Reorder(StackPanel side) { var heads = side.Children.OfType<TextBlock>().ToList(); var drives = places.Where(p => p.Key.Length <= 3).Select(p => p.Value).ToList(); var rest = places.Values.Except(drives).ToList(); side.Children.Clear(); side.Children.Add(heads[0]); rest.ForEach(r => side.Children.Add(r)); side.Children.Add(heads[1]); drives.ForEach(r => side.Children.Add(r)); }
-        Button Btn(string t, Action a) { var b = new Button { Style = (Style)FindResource("Small"), Content = t, Margin = new Thickness(0, 0, 6, 0) }; b.Click += (s, e) => a(); return b; }
+        Button Btn(string icon, string t, Action a) { var b = new Button { Style = (Style)FindResource("Small"), Content = Glyph.Of(icon, 18), ToolTip = t, Margin = new Thickness(0, 0, 6, 0) }; AutomationProperties.SetName(b, t); b.Click += (s, e) => a(); return b; }
         FrameworkElement Line(Item i)
         {
             var d = new DockPanel(); var img = new Image { Width = 24, Height = 24, Margin = new Thickness(0, 0, 12, 0) }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); var x = System.IO.Path.GetExtension(i.Name).ToLowerInvariant(); bool own = i.Dir || new[] { ".exe", ".lnk", ".ico", ".url", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp4" }.Contains(x);
@@ -126,10 +127,10 @@ namespace Remixer
         }
         public static StackPanel Caps(Window w, FrameworkElement root)
         {
-            var p = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-            Func<string, string, Action, Button> cap = (g, n, a) => { var b = new Button { Style = (Style)Application.Current.FindResource("Win"), ToolTip = n, Content = new TextBlock { Text = g, FontSize = 10, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets") } }; AutomationProperties.SetName(b, n); System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b, true); b.Click += (s, e) => a(); p.Children.Add(b); return b; };
-            cap("\uE921", "Minimise", () => w.WindowState = WindowState.Minimized); var max = cap("\uE922", "Maximise", () => w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); cap("\uE8BB", "Close", w.Close).Tag = "close";
-            w.StateChanged += (s, e) => { bool big = w.WindowState == WindowState.Maximized; root.Margin = new Thickness(big ? 7 : 0); ((TextBlock)max.Content).Text = big ? "\uE923" : "\uE922"; }; return p;
+            var p = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 6, 0) };
+            Func<string, string, Action, Button> cap = (g, n, a) => { var b = new Button { Style = (Style)Application.Current.FindResource("Win"), ToolTip = n, Content = Glyph.Of(g, 19, null, 1.7) }; AutomationProperties.SetName(b, n); System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b, true); b.Click += (s, e) => a(); p.Children.Add(b); return b; };
+            cap("min", "Minimise", () => w.WindowState = WindowState.Minimized); cap("max", "Maximise", () => w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); cap("close", "Close", w.Close).Tag = "close";
+            w.StateChanged += (s, e) => { bool big = w.WindowState == WindowState.Maximized; root.Margin = new Thickness(big ? 7 : 0); }; return p;
         }
     }
 }

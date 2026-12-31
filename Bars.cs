@@ -48,13 +48,14 @@ namespace Remixer
             ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
             var reload = new EventWaitHandle(false, EventResetMode.AutoReset, Core.BarsReload);
             ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Ui.Init(app); Build(); tick = 0; })), null, -1, false);
-            app.Exit += (s, e) => { keys.Set(false); Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
-            AppDomain.CurrentDomain.UnhandledException += (s, e) => Core.RestoreTaskbar();
+            app.Exit += (s, e) => { ShowTaskbar = true; keys.Set(false); // or Watch would hide the taskbar again as we bring it back
+                 Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
             Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar();
             Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Load();
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick(); Ui.Rest(6);
             app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); return 0;
         }
 
@@ -63,7 +64,7 @@ namespace Remixer
             var fg = Native.GetForegroundWindow(); var cls = Native.ClassOf(fg); int w = Native.GetSystemMetrics(0), h = Native.GetSystemMetrics(1);
             var r = Rect(fg); bool desk = cls == "Progman" || cls == "WorkerW" || cls == "" || fg == bar.Handle || fg == dock.Handle;
             bool nowFull = !desk && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); Ui.Rest(1); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
             if (full) return; if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.
@@ -115,7 +116,7 @@ namespace Remixer
         readonly TextBlock app, clock, batt; readonly Rectangle fill;
         public MenuBar()
         {
-            Height = 28; Background = Ui.Pick("#F2F4F9", "#1D2029");
+            Height = 28; Background = Ui.Pick("#F5F5F7", "#1C1C1E");
             var d = new DockPanel { Margin = new Thickness(6, 0, 6, 0) }; Content = d;
             var logo = B(new Image { Source = Ui.Logo, Width = 18, Height = 18 }, Dock.Left, "Menu"); RenderOptions.SetBitmapScalingMode((Image)logo.Content, BitmapScalingMode.HighQuality); d.Children.Add(logo);
             logo.Click += (s, e) =>
@@ -129,13 +130,14 @@ namespace Remixer
             app = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Ui.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 420, TextTrimming = TextTrimming.CharacterEllipsis };
             var c = B(clock = new TextBlock(), Dock.Right, "Calendar and notifications"); c.Click += (s, e) => Bars.OpenCalendar(); d.Children.Add(c);
             var q = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var x in new[] { "wifi", "sound" }) q.Children.Add(new Border { Child = Glyph.Of(x, 16), Margin = new Thickness(0, 0, 9, 0) });
             q.Children.Add(batt = new TextBlock { Margin = new Thickness(0, 0, 6, 0) });
             var g = new Grid { Width = 25, Height = 12, VerticalAlignment = VerticalAlignment.Center };
             g.Children.Add(new Border { BorderBrush = Ui.Dim, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 3, 0) });
             g.Children.Add(new Rectangle { Width = 2, Height = 5, Fill = Ui.Dim, HorizontalAlignment = HorizontalAlignment.Right });
             g.Children.Add(fill = new Rectangle { Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Ui.Text, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) }); q.Children.Add(g);
             var qb = B(q, Dock.Right, "Wi-Fi, sound and battery"); qb.Click += (s, e) => Bars.OpenQuick(); d.Children.Add(qb);
-            var sb = B(new TextBlock { Text = "Search" }, Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
+            var sb = B(Glyph.Of("search", 15), Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
             d.Children.Add(app);
         }
         Button B(object content, Dock side, string tip) { var b = new Button { Style = (Style)FindResource("Bar"), Content = content, ToolTip = tip }; System.Windows.Automation.AutomationProperties.SetName(b, tip); DockPanel.SetDock(b, side); return b; }
@@ -147,7 +149,7 @@ namespace Remixer
             else if (fg != Handle) app.Text = "Desktop";
             var s = System.Windows.Forms.SystemInformation.PowerStatus; double v = s.BatteryLifePercent;
             bool on = s.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            batt.Text = v > 1 ? "" : Math.Round(v * 100) + "%" + (on ? " charging" : ""); fill.Width = v > 1 ? 0 : 18 * v; fill.Fill = v < 0.2 && !on ? Brushes.IndianRed : Ui.Text;
+            batt.Text = v > 1 || Opt.Is("batt", "Hide") ? "" : Math.Round(v * 100) + "%" + (on ? " charging" : ""); fill.Width = v > 1 ? 0 : 18 * v; fill.Fill = v < 0.2 && !on ? Brushes.IndianRed : Ui.Text;
         }
         static readonly Dictionary<string, string> names = new Dictionary<string, string>();
         public static string NameOf(string path, IntPtr hwnd)
@@ -177,7 +179,7 @@ namespace Remixer
         public DockBar()
         {
             AllowsTransparency = true; Background = Brushes.Transparent; Height = 190; AllowDrop = true;
-            var plate = new Border { CornerRadius = new CornerRadius(24), Background = new LinearGradientBrush(((SolidColorBrush)Ui.Pick("#D9FFFFFF", "#D93A4052")).Color, ((SolidColorBrush)Ui.Pick("#BFDDE6F4", "#D91D212D")).Color, 90), BorderBrush = Ui.Pick("#F2FFFFFF", "#40FFFFFF"), BorderThickness = new Thickness(1), Height = Unit + 20, VerticalAlignment = VerticalAlignment.Bottom };
+            var plate = new Border { CornerRadius = new CornerRadius(24), Background = new LinearGradientBrush(Tint("FFFFFF", "48484C"), Tint("ECECF1", "2A2A2D"), 90), BorderBrush = Ui.Pick("#F2FFFFFF", "#40FFFFFF"), BorderThickness = new Thickness(1), Height = Unit + 20, VerticalAlignment = VerticalAlignment.Bottom };
             var inner = new Grid(); inner.Children.Add(plate); row.Margin = new Thickness(8, 0, 8, 5); inner.Children.Add(row);
             shelf = new Border { Child = inner, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
             label = new Border { CornerRadius = new CornerRadius(7), Background = Ui.Pick("#F7FFFFFF", "#F72E3240"), Padding = new Thickness(10, 4, 10, 5), Child = labelText = new TextBlock { FontSize = 13, Foreground = Ui.Text }, Visibility = Visibility.Collapsed }; over.Children.Add(label);
@@ -188,6 +190,7 @@ namespace Remixer
             DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null) foreach (var p in f) Keep(p); };
         }
+        static Color Tint(string light, string dark) { var a = Opt.Is("plate", "Clear") ? "73" : Opt.Is("plate", "Solid") ? "FF" : "D0"; return ((SolidColorBrush)Ui.Pick("#" + a + light, "#" + a + dark)).Color; }
         public override void Place() { Width = SystemParameters.PrimaryScreenWidth; Left = 0; Top = SystemParameters.PrimaryScreenHeight - Height; Raise(); }
         public void Slide(bool show)
         {
@@ -280,9 +283,9 @@ namespace Remixer
         DockItem Start()
         {
             if (start != null) return start;
-            // Drawn, because the Windows icon font has no Windows logo.
-            var g = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 H9.5 V9.5 H0 Z M10.5,0 H20 V9.5 H10.5 Z M0,10.5 H9.5 V20 H0 Z M10.5,10.5 H20 V20 H10.5 Z"), Fill = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            return start = Make(new DockItem { Name = "Start", Pinned = true, Click = Bars.OpenStart }, null, Tile("#FFFFFF", "#DCE4F0", g));
+            if (Opt.Is("logo", "Remixer")) return start = Make(new DockItem { Name = "Start", Pinned = true, Click = Bars.OpenStart }, Ui.Logo);
+            var g = new WinLogo(21, Brushes.White) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            start = Make(new DockItem { Name = "Start", Pinned = true, Click = () => { g.Play(true); Bars.OpenStart(); } }, null, Tile("#3FA9FF", "#0A66DA", g)); start.Cell.MouseEnter += (s, e) => g.Play(false); return start;
         }
         DockItem files;
         DockItem FilesItem()

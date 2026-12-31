@@ -140,6 +140,11 @@ namespace Remixer
                 .Select(n => new RegOp(CV+"ContentDeliveryManager", n, 0)).ToArray() },
             new Tweak { Id="search", Title="Keep Start search on this PC", Desc="No web results or search highlights.", Recommended=true, Ops=new[] {
                 new RegOp(CV+"Search","BingSearchEnabled",0), new RegOp(CV+"SearchSettings","IsDynamicSearchBoxEnabled",0) } },
+            new Tweak { Id="nags", Title="Stop Windows nagging", Desc="No \u201cfinish setting up\u201d screens, personal ads or suggestions in Start and File Explorer.", Recommended=true, Ops=new[] {
+                new RegOp(CV+"AdvertisingInfo","Enabled",0), new RegOp(CV+"UserProfileEngagement","ScoobeSystemSettingEnabled",0), new RegOp(Adv,"Start_IrisRecommendations",0), new RegOp(Adv,"ShowSyncProviderNotifications",0) } },
+            new Tweak { Id="browserram", Title="Keep browsers near 1 GB", Desc="Chrome and Edge get a 1 GB memory limit. Old tabs go to sleep and reload when you open them.", Admin=true, Ops=new[] {
+                new RegOp("SOFTWARE\\Policies\\Google\\Chrome","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Google\\Chrome","HighEfficiencyModeEnabled",1),
+                new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsEnabled",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsTimeout",300) } },
             new Tweak { Id="widgets", Title="Turn off Widgets", Desc="Removes the news panel and the browser processes behind it.", Recommended=true, Admin=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Dsh","AllowNewsAndInterests",0) } },
             new Tweak { Id="browsers", Title="Close browsers fully", Desc="Edge and Chrome stop running after you close them. They will say \u201cmanaged\u201d in their menus.", Recommended=true, Admin=true, Ops=new[] {
@@ -152,6 +157,11 @@ namespace Remixer
                 new RegOp("SYSTEM\\CurrentControlSet\\Control","SvcHostSplitThresholdInKB",(int)Math.Min(int.MaxValue, Native.Memory().ullTotalPhys/1024 + 1024*1024)) } },
         };
 
+        static readonly string[] DebloatIds = { "tips", "nags", "search", "widgets", "services", "storebg" };
+        public static List<Tweak> SpeedPage { get { return Speed.Where(t => !DebloatIds.Contains(t.Id)).ToList(); } }
+        public static List<Tweak> DebloatPage { get { return Speed.Where(t => DebloatIds.Contains(t.Id)).ToList(); } }
+
+        static int AccentAbgr() { string[] a; if (!Ui.Accents.TryGetValue(Opt.Get("colour"), out a)) a = Ui.Accents["Blue"]; int c = Convert.ToInt32(a[0].Substring(1), 16); return unchecked((int)0xFF000000) | (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF); }
         public static readonly List<Tweak> Look = new List<Tweak> {
             new Tweak { Id="bars", Title="Glass desktop", Desc="A Dock, top bar, Start menu, quick settings and Files app in place of the Windows ones. Hides in full-screen games.", Recommended=true,
                 Check=() => Read(Registry.CurrentUser, CV+"Run", "FabiosWindowsRemixer") != null && BarsRunning,
@@ -163,9 +173,36 @@ namespace Remixer
                 Off=b => { Native.SystemParametersInfo(20, 0, b.GetValue("old") as string ?? "", 3); try { Directory.Delete(Path.GetDirectoryName(WallFile), true); } catch { } } },
             new Tweak { Id="taskbar", Title="Clean, centred taskbar", Desc="Hides the search box and Task View button. Handy without the Dock.", Recommended=true, Ops=new[] {
                 new RegOp(Adv,"TaskbarAl",1), new RegOp(Adv,"ShowTaskViewButton",0), new RegOp(CV+"Search","SearchboxTaskbarMode",0) } },
+            new Tweak { Id="titles", Title="Matching app windows", Desc="Title bars and borders of your other apps use your Remixer colour.", Ops=new[] {
+                new RegOp("Software\\Microsoft\\Windows\\DWM","ColorPrevalence",1), new RegOp("Software\\Microsoft\\Windows\\DWM","AccentColor",AccentAbgr()) } },
             new Tweak { Id="light", Title="Light appearance", Desc="Bright windows and menus.", Ops=new[] {
                 new RegOp(CV+"Themes\\Personalize","AppsUseLightTheme",1), new RegOp(CV+"Themes\\Personalize","SystemUsesLightTheme",1) } },
         };
+
+        // ---- Debloat: apps that come with Windows. Removing one only affects this account, and the Store can bring it back.
+        public class Bloat { public string Id, Name, Full; public bool Suggested; }
+        static readonly string[] BloatList = { "+Microsoft.BingNews|News", "+Microsoft.News|News", "+Microsoft.BingSearch|Bing Search", "+Microsoft.GetHelp|Get Help", "+Microsoft.Getstarted|Tips", "+Microsoft.MicrosoftSolitaireCollection|Solitaire", "+Microsoft.MicrosoftOfficeHub|Microsoft 365", "+Microsoft.WindowsFeedbackHub|Feedback Hub", "+Microsoft.MixedReality.Portal|Mixed Reality Portal", "+Microsoft.Microsoft3DViewer|3D Viewer", "+Microsoft.549981C3F5F10|Cortana", "+Microsoft.Wallet|Pay", "+Microsoft.Windows.DevHome|Dev Home", "+Microsoft.Copilot|Copilot", "+king.com.CandyCrushSaga|Candy Crush", "+king.com.CandyCrushSodaSaga|Candy Crush Soda", "+MicrosoftCorporationII.MicrosoftFamily|Family",
+            "Microsoft.BingWeather|Weather", "Microsoft.WindowsMaps|Maps", "Microsoft.People|People", "Microsoft.MSPaint|Paint 3D", "Microsoft.SkypeApp|Skype", "Microsoft.YourPhone|Phone Link", "Clipchamp.Clipchamp|Clipchamp", "Microsoft.Todos|Microsoft To Do", "Microsoft.PowerAutomateDesktop|Power Automate", "MicrosoftCorporationII.QuickAssist|Quick Assist", "Microsoft.ZuneVideo|Movies and TV", "microsoft.windowscommunicationsapps|Mail and Calendar", "Microsoft.OutlookForWindows|Outlook (new)", "Microsoft.Office.OneNote|OneNote for Windows 10", "Microsoft.XboxApp|Xbox Console Companion" };
+        const string Packages = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages", RemovedKey = AppKey + "\\Removed";
+        public static List<Bloat> ListBloat()
+        {
+            string[] all; using (var k = Registry.CurrentUser.OpenSubKey(Packages)) all = k == null ? new string[0] : k.GetSubKeyNames(); var l = new List<Bloat>();
+            foreach (var x in BloatList)
+            {
+                var p = x.TrimStart('+').Split('|'); var full = all.FirstOrDefault(n => n.StartsWith(p[0] + "_", StringComparison.OrdinalIgnoreCase) && n.IndexOf("_neutral_split", StringComparison.OrdinalIgnoreCase) < 0 && n.IndexOf("_neutral_~_", StringComparison.Ordinal) < 0);
+                if (full != null) l.Add(new Bloat { Id = p[0], Name = p[1], Full = full, Suggested = x[0] == '+' });
+            }
+            return l;
+        }
+        public static Dictionary<string, string> RemovedBloat() { var d = new Dictionary<string, string>(); using (var k = Registry.CurrentUser.OpenSubKey(RemovedKey)) if (k != null) foreach (var n in k.GetValueNames()) d[n] = (string)k.GetValue(n); return d; }
+        public static void ForgetBloat(string id) { using (var k = Registry.CurrentUser.CreateSubKey(RemovedKey)) k.DeleteValue(id, false); }
+        // Returns the names Windows wouldn't remove.
+        public static List<string> RemoveBloat(List<Bloat> apps)
+        {
+            Run("powershell.exe", "-NoProfile -NonInteractive -Command \"$ProgressPreference='SilentlyContinue'; " + string.Join("; ", apps.Select(a => "Remove-AppxPackage -Package '" + a.Full + "'")) + "\"", 180000);
+            var still = new HashSet<string>(ListBloat().Select(b => b.Id)); using (var k = Registry.CurrentUser.CreateSubKey(RemovedKey)) foreach (var a in apps) if (!still.Contains(a.Id)) k.SetValue(a.Id, a.Name);
+            return apps.Where(a => still.Contains(a.Id)).Select(a => a.Name).ToList();
+        }
 
         const string Cls = "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
         public static readonly List<Tweak> Explorer = new List<Tweak> {
@@ -189,9 +226,9 @@ namespace Remixer
         public static bool Same(object a, object b) { return a != null && a.ToString() == b.ToString(); }
         public static string Pack(object v) { return v == null ? "none" : v is int ? "d:" + v : "s:" + v; }
         public static object Unpack(string s) { return s == null || s == "none" ? null : s.StartsWith("d:") ? (object)int.Parse(s.Substring(2)) : s.Substring(2); }
-        public static void Run(string f, string a)
+        public static void Run(string f, string a, int wait = 20000)
         {
-            try { using (var p = Process.Start(new ProcessStartInfo(f, a) { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(20000); } catch { }
+            try { using (var p = Process.Start(new ProcessStartInfo(f, a) { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(wait); } catch { }
         }
         public static void Open(string f, string a = "")
         {
@@ -247,7 +284,7 @@ namespace Remixer
         // Runs beside the Dock. If the Dock is ever killed, this gives the taskbar back.
         public static int Guard(int pid)
         {
-            try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
+            Native.Trim(); try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
             if (!BarsRunning && Read(Registry.CurrentUser, AppKey, "TaskbarState") != null) RestoreTaskbar();
             return 0;
         }
@@ -423,6 +460,9 @@ namespace Remixer
         [StructLayout(LayoutKind.Sequential)] public class MEMSTAT { public uint dwLength = 64, dwMemoryLoad; public ulong ullTotalPhys, ullAvailPhys, a, b, c, d, e; }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MEMSTAT m);
         public static MEMSTAT Memory() { var m = new MEMSTAT(); GlobalMemoryStatusEx(m); return m; }
+        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr h, IntPtr min, IntPtr max);
+        // Hands memory we aren't using back to Windows. It comes back by itself when needed.
+        public static void Trim() { GC.Collect(); GC.WaitForPendingFinalizers(); SetProcessWorkingSetSize((IntPtr)(-1), (IntPtr)(-1), (IntPtr)(-1)); }
         [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
         static long li, lt;
         public static int Cpu() { long i, k, u; GetSystemTimes(out i, out k, out u); long t = k + u, dt = t - lt, di = i - li; bool first = lt == 0; lt = t; li = i; return first || dt <= 0 ? 0 : (int)Math.Max(0, Math.Min(100, 100 - di * 100 / dt)); }
