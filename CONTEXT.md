@@ -37,7 +37,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
 ## Where things stand (31 Dec 2026)
-Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window about 5 MB sitting open and 20 MB at most while clicking through pages. Drawing without the graphics chip cut that from 57 MB.
+Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window 5 to 11 MB sitting open and 20 MB at most while clicking through pages. Drawing without the graphics chip cut that from 57 MB.
 
 `test.ps1` runs on GitHub's machine for every push and covers: switches on and off, admin switches, removing a built-in app, Dock, taskbar at the bottom edge, Files, Start and search, Windows key, Win+A, Win+S, Win+E, Undo, the Dock being killed, and Uninstall. Read `result.txt` and the pictures on the `ci-shots` branch.
 
@@ -48,3 +48,6 @@ Good to know:
 - WPF `Toggle()` from UI Automation doesn't raise `Click`, so tests have to really click a switch.
 - Undo and Uninstall don't cover the Startup apps switches, the Dark mode switch or removed built-in apps. Removed apps have "Get it back" on the Debloat page.
 - The 1 GB browser limit is a Chrome and Edge policy. Opera has no such policy. Other programs' own windows can't be restyled, only their title bar colour.
+- Auto update proven on the T490: 1.1.0 to 1.1.1 to 1.1.2 to 1.1.3, the last one with the Dock running. For about a minute after a release the app may still say "Up to date"; reopen it a bit later.
+- Installed at `C:\Users\T490\FabiosWindowsRemixer\FabiosWindowsRemixer.exe` and pinned to the taskbar. The old 1.0 is in the Recycle Bin.
+- A session in the Claude desktop app sees its own private copy of most of HKCU, and so does an app started from it. To test the real settings, open the app with `explorer.exe <path>` or from its pin.
