@@ -122,10 +122,11 @@ namespace Remixer
         }
         protected virtual void Opening() { }
         protected virtual void Hidden() { }
+        protected virtual void Shown() { }
         // No fade or slide: measured, that took seven times as long to be ready.
         void Enter()
         {
-            closing = false; Ui.Busy(); Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
+            closing = false; Ui.Busy(); Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle); Shown();
         }
         public void Shut() { if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; if (Stays) { Hide(); Hidden(); } else Close(); Ui.Rest(20); }
         public static void Toggle<T>(Func<T> make) where T : Pop
@@ -176,8 +177,10 @@ namespace Remixer
         protected override void Opening()
         {
             Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
-            hint.Text = Adding ? "Choose an app to add to the Dock" : "Search apps and settings"; Fill(); box.Focus(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
+            hint.Text = Adding ? "Choose an app to add to the Dock" : "Search apps and settings"; Fill(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
         }
+        // Only a window that is on screen can take the keyboard. Before that, the app you clicked last time kept it and typing did nothing.
+        protected override void Shown() { Keyboard.Focus(box); }
         protected override void Hidden() { Adding = false; box.Text = ""; scroll.ScrollToTop(); }
         void Launch(AppItem a)
         {
