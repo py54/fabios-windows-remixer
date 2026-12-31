@@ -295,9 +295,13 @@ namespace Remixer
         void DebloatPage()
         {
             Head("Debloat", "Take out what Windows adds and you never asked for.", false, "Turn on recommended"); TweakPage(Core.DebloatPage, true);
-            var apps = Core.ListBloat(); var sug = apps.Where(a => a.Suggested).ToList();
+            Title2("Apps that came with Windows"); var g = Group(); Row(g, "Looking\u2026", null); var mine = g;
+            Task.Run(() => Core.ListBloat()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (page != 7 || !list.Children.Contains((UIElement)mine.Parent)) return; mine.Children.Clear(); if (t.IsFaulted) Row(mine, "Couldn\u2019t read the list", "Open this page again to retry."); else BloatRows(mine, t.Result); })));
+        }
+        void BloatRows(StackPanel g, List<Core.Bloat> apps)
+        {
+            var sug = apps.Where(a => a.Suggested).ToList();
             Action<List<Core.Bloat>> remove = l => { if (busy || !Bars.Confirm("Remove " + string.Join(", ", l.Select(a => a.Name)) + "?\n\nYou can get them back from the Microsoft Store.")) return; Work("Removing\u2026", () => { var bad = Core.RemoveBloat(l); return bad.Count == 0 ? null : "Windows wouldn\u2019t remove " + string.Join(", ", bad) + "."; }, l.Count == 1 ? l[0].Name + " is removed." : "Removed " + l.Count + " apps."); };
-            Title2("Apps that came with Windows"); var g = Group();
             if (apps.Count == 0) Row(g, "All clean", "None of the usual extra apps are installed.");
             if (sug.Count > 1) Row(g, "Remove the " + sug.Count + " nobody misses", string.Join(", ", sug.Select(a => a.Name)), Act("Remove all", "Remove all suggested apps", () => remove(sug)));
             foreach (var x in apps) { var a = x; Row(g, a.Name, a.Suggested ? null : "Keep this if you use it.", Act("Remove", "Remove " + a.Name, () => remove(new List<Core.Bloat> { a }))); }

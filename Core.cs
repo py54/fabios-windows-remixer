@@ -180,27 +180,28 @@ namespace Remixer
         };
 
         // ---- Debloat: apps that come with Windows. Removing one only affects this account, and the Store can bring it back.
-        public class Bloat { public string Id, Name, Full; public bool Suggested; }
+        public class Bloat { public string Id, Name; public bool Suggested; }
         static readonly string[] BloatList = { "+Microsoft.BingNews|News", "+Microsoft.News|News", "+Microsoft.BingSearch|Bing Search", "+Microsoft.GetHelp|Get Help", "+Microsoft.Getstarted|Tips", "+Microsoft.MicrosoftSolitaireCollection|Solitaire", "+Microsoft.MicrosoftOfficeHub|Microsoft 365", "+Microsoft.WindowsFeedbackHub|Feedback Hub", "+Microsoft.MixedReality.Portal|Mixed Reality Portal", "+Microsoft.Microsoft3DViewer|3D Viewer", "+Microsoft.549981C3F5F10|Cortana", "+Microsoft.Wallet|Pay", "+Microsoft.Windows.DevHome|Dev Home", "+Microsoft.Copilot|Copilot", "+king.com.CandyCrushSaga|Candy Crush", "+king.com.CandyCrushSodaSaga|Candy Crush Soda", "+MicrosoftCorporationII.MicrosoftFamily|Family",
             "Microsoft.BingWeather|Weather", "Microsoft.WindowsMaps|Maps", "Microsoft.People|People", "Microsoft.MSPaint|Paint 3D", "Microsoft.SkypeApp|Skype", "Microsoft.YourPhone|Phone Link", "Clipchamp.Clipchamp|Clipchamp", "Microsoft.Todos|Microsoft To Do", "Microsoft.PowerAutomateDesktop|Power Automate", "MicrosoftCorporationII.QuickAssist|Quick Assist", "Microsoft.ZuneVideo|Movies and TV", "microsoft.windowscommunicationsapps|Mail and Calendar", "Microsoft.OutlookForWindows|Outlook (new)", "Microsoft.Office.OneNote|OneNote for Windows 10", "Microsoft.XboxApp|Xbox Console Companion" };
-        const string Packages = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages", RemovedKey = AppKey + "\\Removed";
-        public static List<Bloat> ListBloat()
+        const string RemovedKey = AppKey + "\\Removed";
+        // Windows' own list. The registry copy keeps leftovers. The script goes in encoded, so nothing in it needs quoting.
+        static HashSet<string> Installed(string first = "")
         {
-            string[] all; using (var k = Registry.CurrentUser.OpenSubKey(Packages)) all = k == null ? new string[0] : k.GetSubKeyNames(); var l = new List<Bloat>();
-            foreach (var x in BloatList)
+            var code = Convert.ToBase64String(Encoding.Unicode.GetBytes("$ProgressPreference='SilentlyContinue'; " + first + " (Get-AppxPackage).Name"));
+            using (var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -OutputFormat Text -EncodedCommand " + code) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
             {
-                var p = x.TrimStart('+').Split('|'); var full = all.FirstOrDefault(n => n.StartsWith(p[0] + "_", StringComparison.OrdinalIgnoreCase) && n.IndexOf("_neutral_split", StringComparison.OrdinalIgnoreCase) < 0 && n.IndexOf("_neutral_~_", StringComparison.Ordinal) < 0);
-                if (full != null) l.Add(new Bloat { Id = p[0], Name = p[1], Full = full, Suggested = x[0] == '+' });
+                var l = p.StandardOutput.ReadToEnd().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries); p.WaitForExit();
+                if (l.Length == 0) throw new InvalidOperationException("Windows didn\u2019t list its apps."); return new HashSet<string>(l, StringComparer.OrdinalIgnoreCase);
             }
-            return l;
         }
+        public static List<Bloat> ListBloat() { var all = Installed(); return BloatList.Select(x => new { p = x.TrimStart('+').Split('|'), s = x[0] == '+' }).Where(x => all.Contains(x.p[0])).Select(x => new Bloat { Id = x.p[0], Name = x.p[1], Suggested = x.s }).ToList(); }
         public static Dictionary<string, string> RemovedBloat() { var d = new Dictionary<string, string>(); using (var k = Registry.CurrentUser.OpenSubKey(RemovedKey)) if (k != null) foreach (var n in k.GetValueNames()) d[n] = (string)k.GetValue(n); return d; }
         public static void ForgetBloat(string id) { using (var k = Registry.CurrentUser.CreateSubKey(RemovedKey)) k.DeleteValue(id, false); }
         // Returns the names Windows wouldn't remove.
         public static List<string> RemoveBloat(List<Bloat> apps)
         {
-            Run("powershell.exe", "-NoProfile -NonInteractive -Command \"$ProgressPreference='SilentlyContinue'; " + string.Join("; ", apps.Select(a => "Remove-AppxPackage -Package '" + a.Full + "'")) + "\"", 180000);
-            var still = new HashSet<string>(ListBloat().Select(b => b.Id)); using (var k = Registry.CurrentUser.CreateSubKey(RemovedKey)) foreach (var a in apps) if (!still.Contains(a.Id)) k.SetValue(a.Id, a.Name);
+            var still = Installed(string.Join(" ", apps.Select(a => "Get-AppxPackage -Name '" + a.Id + "' | Remove-AppxPackage;")));
+            using (var k = Registry.CurrentUser.CreateSubKey(RemovedKey)) foreach (var a in apps) if (!still.Contains(a.Id)) k.SetValue(a.Id, a.Name);
             return apps.Where(a => still.Contains(a.Id)).Select(a => a.Name).ToList();
         }
 
@@ -226,9 +227,9 @@ namespace Remixer
         public static bool Same(object a, object b) { return a != null && a.ToString() == b.ToString(); }
         public static string Pack(object v) { return v == null ? "none" : v is int ? "d:" + v : "s:" + v; }
         public static object Unpack(string s) { return s == null || s == "none" ? null : s.StartsWith("d:") ? (object)int.Parse(s.Substring(2)) : s.Substring(2); }
-        public static void Run(string f, string a, int wait = 20000)
+        public static void Run(string f, string a)
         {
-            try { using (var p = Process.Start(new ProcessStartInfo(f, a) { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(wait); } catch { }
+            try { using (var p = Process.Start(new ProcessStartInfo(f, a) { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(20000); } catch { }
         }
         public static void Open(string f, string a = "")
         {
