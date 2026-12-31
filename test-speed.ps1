@@ -31,7 +31,8 @@ function Scroll($file) {
 function DockMove($file) {
     Start-Process $file '--bars'; Start-Sleep 9; $p = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').ProcessId; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $n = 1..3 | % { Used $p { 1..160 | % { [W]::SetCursorPos([int]($b.Width / 2 + 120 * [math]::Sin($_ / 8)), $b.Height - 40) | Out-Null; Start-Sleep -m 20 } } }
-    if ($file -eq $exe) { Shot "s-dock" | Out-Null }; Write-Host "COST dock $(Split-Path (Split-Path $file) -Leaf): $n ms"; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2; ($n | sort)[1]
+    if ($file -eq $exe) { Shot "s-dock" | Out-Null }; Write-Host "COST dock $(Split-Path (Split-Path $file) -Leaf): $n ms"; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2; $n
 }
 $a = Scroll "$old\FabiosWindowsRemixer.exe"; $c = Scroll $exe; Check "scrolling is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3)
-$a = DockMove "$old\FabiosWindowsRemixer.exe"; $c = DockMove $exe; Check "Dock is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3); Remove-Item $many -Recurse -Force
+# Old and new in turns, because one start can differ by 40% from the next.
+$o = @(DockMove "$old\FabiosWindowsRemixer.exe"); $w = @(DockMove $exe) + @(DockMove $exe); $o += @(DockMove "$old\FabiosWindowsRemixer.exe"); $a = [int]($o | measure -Average).Average; $c = [int]($w | measure -Average).Average; "dock samples: old $($o.Count), new $($w.Count)"; Check "Dock is not heavier ($c ms, was $a ms)" ($c -le $a * 1.3); Remove-Item $many -Recurse -Force
