@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, keys, update, files, settings, tasks, desk, dock]
+        part: [app, keys, update, files, settings, tasks, desk, dock, menu, start]
     steps:
       - uses: actions/checkout@v4
       - name: Build

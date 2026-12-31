@@ -41,11 +41,12 @@ namespace Remixer
             full = false; bar = new MenuBar(); dock = new DockBar(); bar.Offer(found != null); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
         }
         // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
-        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
+        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; Boot.Step(); LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
 
-        public static int Run(Application app)
+        public static int Run(Application app, bool boot)
         {
-            bool first; var m = new Mutex(true, Core.BarsMutex, out first); if (!first) return 0;
+            bool first; var m = new Mutex(true, Core.BarsMutex, out first); if (!first) return 0; if (boot) Boot.Begin();
+            if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart); // after an update the way to start can be a new one
             var stop = new EventWaitHandle(false, EventResetMode.ManualReset, Core.BarsStop); stop.Reset();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
@@ -56,13 +57,13 @@ namespace Remixer
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
             Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp();
-            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
+            Watch(); Build(); Boot.Step(); keys = new KeyHook(app.Dispatcher); keys.DeskClick = DeskMenu; keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); if (ask != null) ask.Place(); LayDesk(); }));
             // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
-            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
+            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
-            front = (h, ev, w, o, c, th, tm) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);
+            front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0); Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0); // 0xB: you let go of a window you moved
             app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
         }
 
@@ -89,8 +90,39 @@ namespace Remixer
         }
 
         // Windows moves the icons around for a moment after the screen changes, so this waits for it to finish, and looks once more.
+        // Nothing stays under the top bar: a window that ends up there moves down, and gets lower if it no longer fits.
+        static void KeepBelow(IntPtr h)
+        {
+            if (full || !Opt.Is("bar", "Show") || h == IntPtr.Zero || Native.IsIconic(h) || Native.IsZoomed(h) || !Native.IsWindowVisible(h)) return;
+            int top = (int)Math.Round(28 * bar.Scale), style = Native.GetWindowLong(h, -16), pid; var r = Rect(h); int sw = Native.GetSystemMetrics(0), sh = Native.GetSystemMetrics(1);
+            if ((style & 0xC00000) != 0xC00000 && (style & 0x40000) == 0 || r.T >= top || r.B <= 0 || r.R <= 0 || r.L >= sw || r.L <= 0 && r.T <= 0 && r.R >= sw && r.B >= sh) return; // no frame: a pop-up or a game
+            Native.GetWindowThreadProcessId(h, out pid); if ((Native.PathOf(pid) ?? "").IndexOf("roblox", StringComparison.OrdinalIgnoreCase) >= 0) return; // never touched
+            int tall = r.B - r.T; if ((style & 0x40000) != 0) tall = Math.Min(tall, Native.WorkArea.B - top); Native.SetWindowPos(h, IntPtr.Zero, r.L, top, r.R - r.L, tall, 0x4014);
+        }
+
+        static void DeskMenu(Native.POINT p) { Icons.Run(() => { Desk.Hit h = null; try { h = Desk.Under(p); } catch { } dock.Dispatcher.BeginInvoke((Action)(() => ShowDeskMenu(h, p))); }); }
+        // Windows shows its own questions here, so this may take as long as you do.
+        static void Aside(Action a) { var t = new Thread(() => { try { a(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+        static void ShowDeskMenu(Desk.Hit h, Native.POINT p)
+        {
+            var m = new ContextMenu(); Action line = () => m.Items.Add(new Separator()); bool stopped;
+            if (h != null)
+            {
+                int n = h.Files.Count; m.Items.Add(Item("Open", () => { if (n > 0) Core.Open(h.Files[0]); else Core.Open("explorer.exe", h.Name.StartsWith("::") ? "shell:" + h.Name : h.Name); })); line();
+                if (Desk.CanTakeOff(h)) m.Items.Add(Item(n > 1 ? "Remove these " + n + " from desktop" : "Remove from desktop", () => Aside(() => Desk.TakeOff(h))));
+                if (n > 0) m.Items.Add(Item("Move to Recycle Bin", () => Aside(() => Native.FileOp(IntPtr.Zero, 3, h.Files, null, 0x40 | 0x4000, out stopped))));
+            }
+            else
+            {
+                m.Items.Add(Item("New folder", () => { var d = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); var f = IOPath.Combine(d, "New folder"); for (int i = 2; Directory.Exists(f) || File.Exists(f); i++) f = IOPath.Combine(d, "New folder (" + i + ")"); try { Directory.CreateDirectory(f); } catch { } })); line();
+                if (Desk.On) { foreach (var x in new[] { "Big", "Medium", "Small" }) { var s = x; m.Items.Add(Item((Opt.Is("cells", s) ? "\u2713  " : "     ") + s + " icons", () => { Opt.Set("cells", s); Icons.Run(() => Desk.Lay()); })); } line(); }
+                m.Items.Add(Item("Wallpaper and desktop\u2026", () => Core.Open(Core.Exe, "--page=4"))); m.Items.Add(Item("Settings\u2026", () => SettingsWindow.Go("wifi")));
+            }
+            line(); m.Items.Add(Item("More options (Windows)", async () => { await System.Threading.Tasks.Task.Delay(120); Native.RightClick(p); })); dock.MenuAt(m, p);
+        }
+
         static int turn; static bool onDesk, settling; // settling: Windows itself is moving icons, so that is not you
-        static async void LayDesk() { int n = ++turn; settling = true; foreach (var ms in new[] { 1500, 4000 }) { await System.Threading.Tasks.Task.Delay(ms); if (n != turn || full) return; Icons.Run(() => { if (Desk.On) Desk.Lay(); }); } settling = false; }
+        static async void LayDesk() { int n = ++turn; settling = true; foreach (var ms in new[] { 1500, 4000 }) { await System.Threading.Tasks.Task.Delay(ms); if (n != turn || full) return; Icons.Run(() => { try { if (Desk.On) Desk.Lay(); } finally { Boot.Step(); } }); } settling = false; }
         static bool restart; static volatile bool updated;
 
         static void Tick()
@@ -100,18 +132,19 @@ namespace Remixer
             // A maximised window with a title bar can also reach past every edge, but that is not full screen.
             bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); LayDesk(); } }
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) keys.OverDesktop(false); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); LayDesk(); } }
             if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
             // On the desktop, and as you leave it: an icon you dropped goes into its cell. Not while a mouse button is down.
             bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if (!settling && (was && !onDesk || onDesk && tick % 7 == 3) && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) Icons.Run(() => { if (Desk.On) Desk.Lay(false); });
             if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
-            Native.POINT p; Native.GetCursorPos(out p);
+            Native.POINT p; Native.GetCursorPos(out p); keys.OverDesktop(Opt.Is("menu", "Custom") && Native.OverDesktop(p));
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.
             bool covered = !desk && !Native.IsIconic(fg) && cls != "Windows.UI.Core.CoreWindow" && r.B > h - dock.PixelHeight && r.R > w / 2 - dock.PixelWidth / 2 && r.L < w / 2 + dock.PixelWidth / 2;
             var tuck = Opt.Get("tuck"); if (tuck == "Never") covered = false; else if (tuck == "Always") covered = true;
             dock.Slide(!covered || (p.Y >= h - 3 && p.X >= 0 && p.X < w && !ShowTaskbar) || dock.IsMouseOver || dock.MenuOpen);
             if (tick++ % 7 != 0) return;
-            Watch();
+            Watch(); if (!desk && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) KeepBelow(fg);
+            if (tick % 49 == 1 && Opt.Is("bar", "Show") && Native.WorkArea.T < (int)Math.Round(28 * bar.Scale)) bar.Place(); // Windows forgot that the top bar needs room
             bar.Refresh(fg, desk); dock.Refresh();
         }
         static Native.RECT Rect(IntPtr h) { Native.RECT r; Native.GetWindowRect(h, out r); return r; }
@@ -144,6 +177,7 @@ namespace Remixer
         }
         public virtual void Place() { }
         public void Raise() { Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }
+        public void MenuAt(ContextMenu m, Native.POINT p) { m.Placement = System.Windows.Controls.Primitives.PlacementMode.AbsolutePoint; m.HorizontalOffset = p.X / Scale; m.VerticalOffset = p.Y / Scale; m.FontFamily = FontFamily; m.FontSize = 13; Native.ForceForeground(Handle); m.IsOpen = true; }
         protected void Popup(ContextMenu m, FrameworkElement at)
         {
             m.PlacementTarget = at; m.FontFamily = FontFamily; m.FontSize = 13; Native.SetForegroundWindow(Handle); m.IsOpen = true;
@@ -155,6 +189,30 @@ namespace Remixer
     {
         public AskWindow(UpdateAsk card) { AllowsTransparency = true; Background = Brushes.Transparent; SizeToContent = SizeToContent.WidthAndHeight; Content = card; Title = "Remixer update"; SizeChanged += (s, e) => Place(); }
         public override void Place() { Left = SystemParameters.PrimaryScreenWidth - ActualWidth - 10; Top = 36; Raise(); }
+    }
+
+    // Covers the old desktop while the new one is put together at sign-in, then fades away. It has a thread of its own, so its line keeps moving, and it leaves after 12 seconds whatever happens.
+    public class Boot : BarWindow
+    {
+        const int Parts = 4; static int done; public static void Step() { Interlocked.Increment(ref done); }
+        public static void Begin() { if (!Opt.Is("boot", "Show")) return; var t = new Thread(() => { try { new Boot().Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+        readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade;
+        Boot()
+        {
+            Title = "Remixer startup"; Background = Ui.Bg; var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 320 }; Content = s; s.Children.Add(new Image { Source = Ui.Logo, Width = 96, Height = 96, Margin = new Thickness(0, 0, 0, 20) });
+            var t = Ui.T("Fabio\u2019s Windows Remixer", 22, null, FontWeights.SemiBold); var d = Ui.T("Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); s.Children.Add(d);
+            var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 6 }; var bar = new Grid(); bar.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
+            var clock = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) }; clock.Tick += (o, e) =>
+            {
+                long ms = time.ElapsedMilliseconds; if (fade == 0)
+                {
+                    double to = Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); line += (to - line) * 0.08; fill.Width = Math.Max(6, 320 * line); Raise();
+                    if (done >= Parts && line > 0.985 || ms > 12000) { fill.Width = 320; fade = ms; } return;
+                }
+                double left = 1 - (ms - fade) / 450.0; if (left > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * left), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            }; clock.Start();
+        }
+        public override void Place() { Left = Top = 0; Width = SystemParameters.PrimaryScreenWidth; Height = SystemParameters.PrimaryScreenHeight; Native.SetWindowLong(Handle, -20, Native.GetWindowLong(Handle, -20) | 0x80000); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); Raise(); }
     }
 
     public class MenuBar : BarWindow
@@ -193,7 +251,7 @@ namespace Remixer
         public void Refresh(IntPtr fg, bool desk)
         {
             clock.Text = DateTime.Now.ToString("ddd MMM d   " + Bars.TimeFormat);
-            if (!desk || app.Text == "") { int pid; Native.GetWindowThreadProcessId(fg, out pid); var p = desk ? null : Native.PathOf(pid); app.Text = p == null ? "Desktop" : NameOf(p, fg); }
+            if (!desk || app.Text == "") { int pid; Native.GetWindowThreadProcessId(fg, out pid); var p = desk ? null : Native.PathOf(pid); app.Text = p == null ? "Desktop" : p.Equals(Core.Exe, StringComparison.OrdinalIgnoreCase) ? Native.TitleOf(fg) : NameOf(p, fg); }
             else if (fg != Handle) app.Text = "Desktop";
             var s = System.Windows.Forms.SystemInformation.PowerStatus; double v = s.BatteryLifePercent;
             bool on = s.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
@@ -256,7 +314,7 @@ namespace Remixer
         DockItem held; double from; bool dragging; static string Id(DockItem i) { return i.Launch ?? i.Name; }
         void Carry()
         {
-            int at = items.IndexOf(held), pins = items.Count(i => i.Pinned && i != trash && i != held), n = (int)Math.Floor((mouse - (Width / 2 - Row / 2)) / (Unit + Gap)); if (at < 0 || !held.Pinned && n > pins) return; // a running app stays put until you bring it to the pinned ones
+            int at = items.IndexOf(held), pins = items.Count(i => i.Pinned && i != trash && i != held), n = (int)Math.Floor((mouse - (Width / 2 - Row / 2)) / (Unit + Gap)); if (at < 0 || !held.Pinned && (n > pins || held.Launch == null)) return; // a running app stays put until you bring it to the pinned ones
             n = Math.Max(1, Math.Min(pins, n)); if (n == at) return; items.RemoveAt(at); items.Insert(n, held); row.Children.Remove(held.Cell); row.Children.Insert(row.Children.IndexOf(items[n - 1].Cell) + 1, held.Cell);
         }
         void Drop1()
@@ -378,6 +436,8 @@ namespace Remixer
             var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,3 A3,3 0 0 1 3,0 H9 L12,4 H23 A3,3 0 0 1 26,7 V18 A3,3 0 0 1 23,21 H3 A3,3 0 0 1 0,18 Z"), Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             return files = Make(new DockItem { Name = "Files", Pinned = true, Match = "files:" }, null, Tile("#63B3FF", "#2A6FE0", p));
         }
+        // Our Settings app has its own icon while it is open.
+        DockItem gear; DockItem Gear() { return gear ?? (gear = Make(new DockItem { Name = "Settings", Match = "settings:" }, null, Tile("#9A9AA2", "#5E5E66", Glyph.Of("sliders", 26, Brushes.White, 2)))); }
         DockItem Trash()
         {
             if (trash != null) return trash;
@@ -399,6 +459,7 @@ namespace Remixer
                 var path = Native.PathOf(w.Pid); if (path == null) continue; var file = IOPath.GetFileName(path).ToLowerInvariant(); if (own && w.Title.StartsWith("Files - ") && path.Equals(Core.Exe, StringComparison.OrdinalIgnoreCase)) file = "files:";
                 if (file == "textinputhost.exe") continue; var app = file == "applicationframehost.exe" ? pins.FirstOrDefault(p => p.Launch != null && p.Launch.StartsWith(Store) && w.Title.EndsWith(p.Name, StringComparison.CurrentCultureIgnoreCase)) : pins.FirstOrDefault(p => p.Launch != null && SameStoreApp(p, path));
                 if (app != null) { app.Windows.Add(w.Hwnd); continue; } if (file == "applicationframehost.exe") continue; // Store apps show up here once they are added
+                if (w.Title == SettingsWindow.Name2 && path.Equals(Core.Exe, StringComparison.OrdinalIgnoreCase)) { var g = Gear(); g.Windows.Clear(); g.Windows.Add(w.Hwnd); run.Add(g); continue; }
                 var i = pins.FirstOrDefault(p => p.Match == file) ?? run.FirstOrDefault(p => p.Match == file);
                 if (i == null) { var key = "run:" + path; if (!cache.TryGetValue(key, out i)) i = cache[key] = Make(new DockItem { Name = MenuBar.NameOf(path, w.Hwnd), Launch = path, Match = file }, Native.IconOf(path)); i.Windows.Clear(); run.Add(i); }
                 i.Windows.Add(w.Hwnd);

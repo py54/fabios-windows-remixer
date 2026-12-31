@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace Remixer
 {
@@ -164,8 +164,8 @@ namespace Remixer
         static int AccentAbgr() { string[] a; if (!Ui.Accents.TryGetValue(Opt.Get("colour"), out a)) a = Ui.Accents["Blue"]; int c = Convert.ToInt32(a[0].Substring(1), 16); return unchecked((int)0xFF000000) | (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF); }
         public static readonly List<Tweak> Look = new List<Tweak> {
             new Tweak { Id="bars", Title="Glass desktop", Desc="A Dock, top bar, Start menu, quick settings and Files app in place of the Windows ones. Hides in full-screen games.", Recommended=true,
-                Check=() => Read(Registry.CurrentUser, CV+"Run", "FabiosWindowsRemixer") != null && BarsRunning,
-                On=b => { SetBarsAutostart(true); StartBars(); }, Off=b => { SetBarsAutostart(false); StopBars(); } },
+                Check=() => BarsRunning,
+                On=b => { SetBarsAutostart(Autostart); StartBars(); }, Off=b => { SetBarsAutostart(false); StopBars(); } },
             new Tweak { Id="wall", Title="Remix wallpaper", Desc="Soft colour waves. Your current wallpaper comes back when you undo.", Recommended=true,
                 Check=() => string.Equals(Read(Registry.CurrentUser,"Control Panel\\Desktop","WallPaper") as string, WallFile, StringComparison.OrdinalIgnoreCase),
                 On=b => { if (b.GetValue("old") == null) b.SetValue("old", Read(Registry.CurrentUser,"Control Panel\\Desktop","WallPaper") as string ?? "");
@@ -251,10 +251,23 @@ namespace Remixer
         public const string BarsMutex = "FabiosWindowsRemixerBars", BarsStop = "FabiosWindowsRemixerStop", BarsReload = "FabiosWindowsRemixerReload";
         public static void ReloadBars() { EventWaitHandle e; if (EventWaitHandle.TryOpenExisting(BarsReload, out e)) { e.Set(); e.Dispose(); } }
         public static bool BarsRunning { get { Mutex m; if (!Mutex.TryOpenExisting(BarsMutex, out m)) return false; m.Dispose(); return true; } }
+        // Your choice on the Customize page. On unless you turn it off.
+        public static bool Autostart
+        {
+            get { return Opt.Is("autostart", "On") && IsApproved(Registry.CurrentUser, "hkcu", "FabiosWindowsRemixer"); }
+            set { Opt.Set("autostart", value ? "On" : "Off"); if (value) SetStartup("hkcu", "FabiosWindowsRemixer", true); if (Look[0].Applied) SetBarsAutostart(value); }
+        }
+        static readonly string[] Waits = { "StartupDelayInMSec", "WaitForIdleState" };
         public static void SetBarsAutostart(bool on)
         {
             using (var k = Registry.CurrentUser.CreateSubKey(CV + "Run"))
-                if (on) k.SetValue("FabiosWindowsRemixer", "\"" + Exe + "\" --bars"); else k.DeleteValue("FabiosWindowsRemixer", false);
+                if (on) k.SetValue("FabiosWindowsRemixer", "\"" + Exe + "\" --bars --boot"); else k.DeleteValue("FabiosWindowsRemixer", false);
+            // Windows holds startup apps back for a while, and you would look at the old desktop until then. What was set before comes back with "off".
+            using (var mine = Registry.CurrentUser.CreateSubKey(AppKey)) using (var k = Registry.CurrentUser.CreateSubKey(CV + "Explorer\\Serialize")) foreach (var n in Waits)
+                {
+                    var was = mine.GetValue("Was" + n) as string; if (on) { if (was == null) mine.SetValue("Was" + n, Pack(k.GetValue(n))); k.SetValue(n, 0); continue; }
+                    if (was == null) continue; var old = Unpack(was); if (old == null) k.DeleteValue(n, false); else k.SetValue(n, old); mine.DeleteValue("Was" + n, false);
+                }
         }
         public static void StartBars()
         {
@@ -317,7 +330,7 @@ namespace Remixer
             var note = Commit(new List<Tweak>(), Everything.Where(t => t.Applied).ToList(), new List<StartupItem>());
             var left = Everything.Where(t => t.Applied).Select(t => t.Title).ToList();
             if (left.Count > 0) return "Not uninstalled yet. Still to put back: " + string.Join(", ", left) + ". " + note;
-            SetBarsAutostart(false); StopBars();
+            SetBarsAutostart(false); StopBars(); Desk.PutAllBack();
             Registry.CurrentUser.DeleteSubKeyTree(AppKey, false); Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
             int me = Process.GetCurrentProcess().Id;
             foreach (var w in Native.AppWindows()) if (w.Pid != me && string.Equals(Native.PathOf(w.Pid), Exe, StringComparison.OrdinalIgnoreCase)) Native.PostMessage(w.Hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
@@ -584,6 +597,24 @@ namespace Remixer
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct OP { public IntPtr hwnd; public uint func; public string from, to; public ushort flags; [MarshalAs(UnmanagedType.Bool)] public bool aborted; public IntPtr map; public string title; }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref OP o);
+        // Windows moves, copies (func 1, 2) or deletes (3), with its own questions and admin prompt.
+        public static bool FileOp(IntPtr owner, int func, IEnumerable<string> from, string to, int flags, out bool stopped)
+        {
+            stopped = false; if (IntPtr.Size != 8) return false; var o = new OP { hwnd = owner, func = (uint)func, from = string.Join("\0", from) + "\0\0", to = to == null ? null : to + "\0\0", flags = (ushort)flags };
+            int r = SHFileOperationW(ref o); stopped = o.aborted; return r == 0 && !stopped;
+        }
+        [DllImport("shell32.dll")] public static extern void SHChangeNotify(int what, uint flags, IntPtr a, IntPtr b);
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint kind);
+        public static bool OverDesktop(POINT p) { var c = ClassOf(GetAncestor(WindowFromPoint(p), 2)); return c == "Progman" || c == "WorkerW"; }
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr extra);
+        public const int Ours = 0x7E57; // marks a click the app passes on, so its own hook lets it through
+        public static void RightClick(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(8, 0, 0, 0, (IntPtr)Ours); mouse_event(16, 0, 0, 0, (IntPtr)Ours); }
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool GetWorkArea(int a, int b, out RECT r, int f);
+        public static RECT WorkArea { get { RECT r; GetWorkArea(0x30, 0, out r, 0); return r; } }
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);

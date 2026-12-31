@@ -26,7 +26,7 @@ namespace Remixer
     public static class Opt
     {
         const string Key = Core.AppKey + "\\Style";
-        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "cells", "Medium" } };
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "menu", "Custom" }, { "autostart", "On" }, { "boot", "Show" }, { "appsort", "Biggest first" }, { "cells", "Medium" } };
         // Kept in memory: the keyboard hook and the Dock ask many times a second.
         static readonly ConcurrentDictionary<string, string> known = new ConcurrentDictionary<string, string>();
         public static string Get(string n) { return known.GetOrAdd(n, k => Core.Read(Registry.CurrentUser, Key, k) as string ?? Default[k]); }
@@ -148,7 +148,7 @@ namespace Remixer
         // One Start menu for as long as the Dock runs. It is made ahead of time, so the Windows key only has to show it.
         static StartMenu one; public static StartMenu One { get { return one ?? (one = new StartMenu()); } }
         public static void Forget() { if (one == null) return; var o = one; one = null; o.Close(); }
-        public static void Prepare() { Load(() => Application.Current.Dispatcher.BeginInvoke((Action)(() => { if (one != null) return; var w = One; w.ShowActivated = false; w.Left = w.Top = -20000; w.Show(); w.UpdateLayout(); w.Hide(); w.ShowActivated = true; }), DispatcherPriority.ApplicationIdle)); }
+        public static void Prepare() { Load(() => Application.Current.Dispatcher.BeginInvoke((Action)(() => { if (one != null) return; var w = One; w.ShowActivated = false; w.Left = w.Top = -20000; w.Show(); w.UpdateLayout(); w.Hide(); w.ShowActivated = true; Boot.Step(); }), DispatcherPriority.ApplicationIdle)); }
         public bool Adding; readonly TextBlock hint; readonly TextBox box; readonly StackPanel body = new StackPanel(), home = new StackPanel(), often = new StackPanel(); readonly ScrollViewer scroll; Action first; string shownApps, shownOften;
         public static void Load(Action after = null)
         {
@@ -313,6 +313,15 @@ namespace Remixer
         readonly Proc keep; IntPtr hook; readonly Dispatcher ui; Dispatcher mine; bool win, other, mask, wanted; int eaten;
         public KeyHook(Dispatcher d) { ui = d; keep = Hit; var ready = new ManualResetEvent(false); var t = new Thread(() => { mine = Dispatcher.CurrentDispatcher; ready.Set(); Dispatcher.Run(); }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); ready.WaitOne(); }
         public void Set(bool on) { if (on == wanted) return; wanted = on; mine.BeginInvoke((Action)(() => { if (on && hook == IntPtr.Zero) hook = SetWindowsHookEx(13, keep, GetModuleHandle(null), 0); else if (!on && hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; win = false; } })); }
+        // Right clicks on the desktop open our own menu. The hook is only there while the pointer is over the desktop, so games and other apps never notice it.
+        IntPtr mouse; bool overDesk, took; Proc keepMouse; public Action<Native.POINT> DeskClick;
+        public void OverDesktop(bool on) { if (on == overDesk) return; overDesk = on; mine.BeginInvoke((Action)(() => { if (on && mouse == IntPtr.Zero) mouse = SetWindowsHookEx(14, keepMouse = keepMouse ?? Click, GetModuleHandle(null), 0); else if (!on && mouse != IntPtr.Zero) { UnhookWindowsHookEx(mouse); mouse = IntPtr.Zero; took = false; } })); }
+        IntPtr Click(int code, IntPtr w, IntPtr l)
+        {
+            int m = (int)w; if (code < 0 || m != 0x204 && m != 0x205 || (long)Marshal.ReadIntPtr(l, 24) == Native.Ours) return CallNextHookEx(mouse, code, w, l);
+            var p = new Native.POINT { X = Marshal.ReadInt32(l), Y = Marshal.ReadInt32(l, 4) }; if (m == 0x204) took = !Native.ModifierDown() && Native.OverDesktop(p); // with Shift, Ctrl or Alt you get the one from Windows
+            if (!took) return CallNextHookEx(mouse, code, w, l); if (m == 0x205) { took = false; ui.BeginInvoke(DeskClick, p); } return (IntPtr)1;
+        }
         IntPtr Hit(int code, IntPtr w, IntPtr l)
         {
             if (code < 0) return CallNextHookEx(hook, code, w, l);

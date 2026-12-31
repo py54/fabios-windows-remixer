@@ -36,7 +36,7 @@ namespace Remixer
             // No 3D device: it saves memory and leaves the graphics chip to your game. Measured on GitHub's machine (no real graphics chip): scrolling Files took a third less processor time this way.
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
-            if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app);
+            if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app, args.Contains("--boot"));
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
 
             if (args.Length > 0 && args[0].StartsWith("--settings"))
@@ -54,7 +54,7 @@ namespace Remixer
             if (!Core.BarsRunning) { try { Core.RestoreTaskbar(); } catch { } if (Core.Look[0].Applied) Core.StartBars(); }
             try { Core.ListInWindows(); } catch { }
             // Keep start-with-Windows pointing at this file, even if it was moved.
-            if (Core.Look[0].Applied) Core.SetBarsAutostart(true);
+            if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart);
             app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, Core.AppName); };
             app.Run(new MainWindow(args.FirstOrDefault()));
             GC.KeepAlive(m); return 0;
@@ -156,7 +156,7 @@ namespace Remixer
             SourceInitialized += (s, e) =>
             {
                 var h = new WindowInteropHelper(this).Handle; Native.RoundCorners(h); uint pg = Native.RegisterWindowMessage("FabiosWindowsRemixerPage");
-                HwndSource.FromHwnd(h).AddHook((IntPtr w, int msg, IntPtr wp, IntPtr lp, ref bool done) => { if (msg == pg && !busy && (int)wp >= 0 && (int)wp < navs.Count) navs[(int)wp].IsChecked = true; return IntPtr.Zero; });
+                HwndSource.FromHwnd(h).AddHook((IntPtr w, int msg, IntPtr wp, IntPtr lp, ref bool done) => { if (msg == pg && !busy && (int)wp >= 0 && (int)wp < navs.Count) { if ((int)wp == page && find != null) Show(page); else navs[(int)wp].IsChecked = true; } return IntPtr.Zero; });
             };
 
             var root = new Grid(); root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(224) }); root.ColumnDefinitions.Add(new ColumnDefinition());
@@ -198,10 +198,20 @@ namespace Remixer
             fg.Children.Add(status = Ui.T("", 13, Ui.Dim)); status.VerticalAlignment = VerticalAlignment.Center; status.Margin = new Thickness(0, 0, 16, 0);
             go.Click += (s, e) => { if (commit != null) commit(); };
             Grid.SetColumn(caps, 1); root.Children.Add(caps); shell.Children.Add(root); Content = shell;
-            Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else { version.Text += "\n" + found.Version + " is ready"; offer = found; Offer(true); } }))); };
+            Loaded += (s, e) => { if (!checkedOnce) LookForUpdate(); };
+            // Also while the app stays open, so a new version shows up without opening it again.
+            updates.Tick += (s, e) => LookForUpdate(); updates.Start();
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); if (WindowState != WindowState.Minimized && page == 2 && find == null && !busy) Tasks(); }; timer.Start(); Tick();
             Ui.Idle(this);
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;
+        }
+        readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        void LookForUpdate()
+        {
+            if (offer != null || busy) return; Updater.Info i = null; Task.Run(() => i = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
+            {
+                version.Text = "Version " + Updater.Current + "\n" + (i != null ? i.Version + " is ready" : Updater.Failed ? "Couldn\u2019t check for updates" : "Up to date"); if (i != null) { offer = i; Offer(true); }
+            })));
         }
         const int Settings = 3; readonly ScrollViewer scroll; readonly TextBox box; string find; Updater.Info offer; FrameworkElement offered;
         // The question in the top right corner. After "Not now" a small button stays there.
@@ -293,7 +303,7 @@ namespace Remixer
         void Restyle(bool window)
         {
             Core.ReloadBars(); if (!window) { status.Text = "Saved."; return; }
-            Ui.Init(Application.Current); var n = new MainWindow("--page=4") { checkedOnce = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = Left, Top = Top, Width = ActualWidth, Height = ActualHeight }; n.version.Text = version.Text; if (offer != null) { n.offer = offer; n.Offer(false); } Application.Current.MainWindow = n; n.Show(); timer.Stop(); Close();
+            Ui.Init(Application.Current); var n = new MainWindow("--page=4") { checkedOnce = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = Left, Top = Top, Width = ActualWidth, Height = ActualHeight }; n.version.Text = version.Text; if (offer != null) { n.offer = offer; n.Offer(false); } Application.Current.MainWindow = n; double at = scroll.VerticalOffset; n.Loaded += (s, e) => n.scroll.ScrollToVerticalOffset(at); n.Show(); timer.Stop(); updates.Stop(); Close();
         }
         bool checkedOnce;
 
@@ -366,19 +376,22 @@ namespace Remixer
             scroll.ScrollToTop(); find = q; Head("Search", "What matches \u201c" + q + "\u201d.", false, null); var g = Group();
             for (int i = 0; i < navs.Count; i++) { int n = i; var name = AutomationProperties.GetName(navs[i]); if (Hit(name, n == 2 ? "memory ram processor close apps game time" : n == 4 ? "style desktop wallpaper theme" : null)) Row(g, name, null, Act("Open", "Open " + name, () => { if (n == page) Show(n); else navs[n].IsChecked = true; })); }
             Customize(); TweakPage(Core.Speed, true); status.Text = "";
-            g = Group(); foreach (var x in Link.All.Where(l => Hit(l.Name, l.Words))) { var l = x; Row(g, l.Name, "In Settings", Act("Open", "Open " + l.Name, l.Open)); }
+            g = Group(); foreach (var x in Link.All.Where(l => l.Key != "look" && Hit(l.Name, l.Words))) { var l = x; Row(g, l.Name, "In Settings", Act("Open", "Open " + l.Name, l.Open)); }
             foreach (var b in list.Children.OfType<Border>().Where(b => b.Child is StackPanel && ((StackPanel)b.Child).Children.Count == 0).ToList()) list.Children.Remove(b);
             if (list.Children.Count == 0) list.Children.Add(Ui.T("Nothing matches. Try another word.", 14, Ui.Dim));
         }
 
         void Customize()
         {
-            Wallpapers(); Title2("Desktop"); TweakPage(Core.Look, false); var g = Group();
+            Wallpapers(); Title2("Desktop"); TweakPage(Core.Look, false); var g = Group(); Pick(g, "Right-click menu on the desktop", "Hold Shift for the one from Windows.", "menu", "Custom", "Windows");
             Pick(g, "Desktop icons", "Big fits 8 by 4, Medium 12 by 6, Small 16 by 8. Needs Tidy desktop.", "cells", "Big", "Medium", "Small");
-            Title2("Colours"); g = Group(); Pick(g, "Colour", null, "colour", Ui.Accents.Keys.ToArray()); Pick(g, "Light or dark", null, "theme", "Match Windows", "Light", "Dark"); Pick(g, "Clock", null, "clock", "12 hour", "24 hour");
+            var off = find == null ? Desk.TakenOff() : new Dictionary<string, string>(); if (off.Count > 0) { Title2("Removed from the desktop"); g = Group(); foreach (var x in off) { var o = x; Row(g, o.Value, null, Act("Put back", "Put back " + o.Value, () => Work("Putting it back\u2026", () => Desk.PutBack(o.Key) ? null : "Windows couldn\u2019t put that back.", o.Value + " is on the desktop again."))); } }
+            Title2("When the computer starts"); g = Group(); if (Hit("Start with Windows", "startup boot auto start")) Row(g, "Start with Windows", "The Dock and top bar are there as soon as you sign in. Needs Glass desktop.", Kit.Switch("Start with Windows", () => Core.Autostart, on => Core.Autostart = on)); Pick(g, "Loading screen", "Covers the Windows desktop until yours is ready.", "boot", "Show", "Hide");
+            Title2("Colours"); g = Group(); if (Hit("Dark mode", "For Windows and your apps.")) Row(g, "Dark mode", "For Windows and your apps.", Kit.Switch("Dark mode", () => Hardware.DarkMode, on => { Hardware.DarkMode = on; Restyle(Opt.Is("theme", "Match Windows")); })); Pick(g, "Colour", null, "colour", Ui.Accents.Keys.ToArray()); Pick(g, "Light or dark", null, "theme", "Match Windows", "Light", "Dark"); Pick(g, "Clock", null, "clock", "12 hour", "24 hour");
             Title2("Dock and top bar"); g = Group(); Pick(g, "Dock size", null, "dock", "Small", "Medium", "Large"); Pick(g, "Icons grow when you point", null, "grow", "Off", "A bit", "Lots"); Pick(g, "Dock slides away", null, "tuck", "Never", "When covered", "Always"); Pick(g, "Dock glass", null, "plate", "Clear", "Frosted", "Solid"); Pick(g, "Start logo", null, "logo", "Windows", "Remixer"); Pick(g, "Top bar", null, "bar", "Show", "Hide"); Pick(g, "Battery number", null, "batt", "Show", "Hide");
             Title2("Use the custom or the Windows one"); g = Group(); Pick(g, "Start menu", "Also opens with the Windows key.", "start", "Custom", "Windows"); Pick(g, "Files", "Also opens with Win+E.", "files", "Custom", "Windows"); Pick(g, "Settings app", "Opens with Win+I.", "settings", "Custom", "Windows"); Pick(g, "Task Manager app", "Opens with Ctrl+Shift+Esc.", "tasks", "Custom", "Windows");
             Title2("Windows File Explorer"); TweakPage(Core.Explorer, false);
+            Title2("Only in Windows itself"); g = Group(); foreach (var x in new[] { "Themes|themes", "Windows colours|colors", "Lock screen|lockscreen", "Fonts|fonts" }) { var p = x.Split('|'); if (Hit(p[0])) Row(g, p[0], null, Act("Open", "Open " + p[0], () => Core.Open("ms-settings:" + p[1]))); }
         }
         void Wallpapers()
         {
@@ -441,7 +454,7 @@ namespace Remixer
             else if (p == 4)
             {
                 Head("Customize", "Make it yours. Changes show up right away.", false, "Reset style"); Customize();
-                status.Text = Core.BarsRunning ? "Drag any app or folder onto the Dock to keep it there. Drag its icons to move them." : "Turn on Glass desktop to see the Dock."; commit = () => { Opt.Reset(); Restyle(true); };
+                status.Text = Core.BarsRunning ? "Drag any app or folder onto the Dock to keep it there. Drag its icons to move them." : "Turn on Glass desktop to see the Dock."; commit = () => { bool auto = Core.Autostart; Opt.Reset(); if (!auto) Core.Autostart = false; Restyle(true); Task.Run(() => { if (Desk.On) Desk.Lay(); }); };
             }
             else if (p == 1)
             {
@@ -463,7 +476,7 @@ namespace Remixer
                 var ours = Core.Everything.Where(t => t.Applied).ToList();
                 if (ours.Count == 0) { go.Visibility = Visibility.Collapsed; var off = Ui.T("Nothing to undo. Everything is off right now.", 14, Ui.Dim); off.Margin = new Thickness(0, 0, 0, 16); list.Children.Add(off); UninstallRow(); return; }
                 var g = Group(); foreach (var t in ours) Row(g, t.Title, null, Tag("On")); status.Text = "To undo just one, flip its switch off on its own page."; UninstallRow();
-                commit = () => Work("Putting things back\u2026", () => { var r = Core.Commit(none, ours, new List<StartupItem>()); if (!Core.Speed.Any(t => t.Applied)) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.DeleteValue("ProcessesBefore", false); return r; }, "All back to how it was.");
+                commit = () => Work("Putting things back\u2026", () => { var r = Core.Commit(none, ours, new List<StartupItem>()); Desk.PutAllBack(); if (!Core.Speed.Any(t => t.Applied)) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.DeleteValue("ProcessesBefore", false); return r; }, "All back to how it was.");
             }
         }
     }

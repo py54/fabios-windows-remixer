@@ -23,7 +23,7 @@ function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Slee
 # GitHub's own window sometimes lies over the Dock, and then the Dock rightly slides away.
 [W]::MoveWindow([W]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', [NullString]::Value), 0, 40, 1000, 560, $true) | Out-Null
 if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
-if ($env:PART -in 'tasks', 'desk', 'dock') { . ./test-desk.ps1; exit $script:bad }
+if ($env:PART -in 'tasks', 'desk', 'dock', 'menu', 'start') { . ./test-desk.ps1; exit $script:bad }
 if ($env:PART -eq 'files') { . ./test-full.ps1; . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
 $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
 if ($env:PART -eq 'app') {

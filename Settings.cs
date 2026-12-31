@@ -124,7 +124,7 @@ namespace Remixer
         public static string Ask(string cls, string field) { try { using (var q = new System.Management.ManagementObjectSearcher("SELECT " + field + " FROM " + cls)) foreach (var o in q.Get()) return Convert.ToString(o[field]).Trim(); } catch { } return "Unknown"; }
 
         // ---- Installed apps
-        public class App { public string Name, Info, Command, Args, Package; public double Bytes; }
+        public class App { public string Name, Info, Command, Args, Package, Dir; public double Bytes; public DateTime When; }
         public static List<App> Apps()
         {
             var l = new List<App>(); const string u = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -135,6 +135,7 @@ namespace Remixer
                                 {
                                     var name = a.GetValue("DisplayName") as string; var cmd = a.GetValue("UninstallString") as string; if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(cmd) || Core.Same(a.GetValue("SystemComponent"), 1) || a.GetValue("ParentKeyName") != null) continue;
                                     var app = new App { Name = name.Trim(), Info = string.Join("  \u00b7  ", new[] { a.GetValue("Publisher") as string, a.GetValue("DisplayVersion") as string }.Where(x => !string.IsNullOrWhiteSpace(x))), Bytes = Convert.ToDouble(a.GetValue("EstimatedSize") ?? 0) * 1024 };
+                                    app.Dir = (a.GetValue("InstallLocation") as string ?? "").Trim(' ', '"'); DateTime.TryParseExact(a.GetValue("InstallDate") as string ?? "", "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out app.When);
                                     if (Core.Same(a.GetValue("WindowsInstaller"), 1)) { app.Command = "msiexec.exe"; app.Args = "/x" + n; } else { string args; app.Command = Split(cmd, out args); app.Args = args; }
                                     l.Add(app);
                                 }
@@ -154,10 +155,16 @@ namespace Remixer
             var l = new List<App>(); foreach (var p in new Windows.Management.Deployment.PackageManager().FindPackagesForUser("")) try
                 {
                     if (p.IsFramework || p.IsResourcePackage || p.SignatureKind == Windows.ApplicationModel.PackageSignatureKind.System) continue; var n = p.DisplayName; if (string.IsNullOrWhiteSpace(n) || n.StartsWith("ms-resource")) continue;
-                    var v = p.Id.Version; l.Add(new App { Name = n, Info = p.PublisherDisplayName + "  \u00b7  " + v.Major + "." + v.Minor + "." + v.Build, Package = p.Id.FullName });
+                    var v = p.Id.Version; string dir = null; var when = default(DateTime); try { dir = p.InstalledLocation.Path; when = p.InstalledDate.LocalDateTime; } catch { } l.Add(new App { Dir = dir, When = when, Name = n, Info = p.PublisherDisplayName + "  \u00b7  " + v.Major + "." + v.Minor + "." + v.Build, Package = p.Id.FullName });
                 }
                 catch { }
             return l;
+        }
+        // Many apps don't say how big they are, so their folder is added up. Not for a folder that holds more than the app.
+        public static double Measure(string dir, Func<bool> stop)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir) || dir.TrimEnd('\\').Split('\\').Length < 3) return 0; double sum = 0; var todo = new Stack<DirectoryInfo>(); todo.Push(new DirectoryInfo(dir));
+            while (todo.Count > 0 && !stop()) try { foreach (var x in todo.Pop().EnumerateFileSystemInfos()) { if ((x.Attributes & FileAttributes.ReparsePoint) != 0) continue; var f = x as FileInfo; if (f != null) sum += f.Length; else todo.Push((DirectoryInfo)x); } } catch { } return sum;
         }
         public static async Task<string> Remove(App a)
         {
@@ -196,10 +203,10 @@ namespace Remixer
     {
         public const string Name2 = "System Settings", Message = "FabiosWindowsRemixerSettings";
         static readonly string[] Keys = { "wifi", "bluetooth", "display", "sound", "notifications", "power", "storage", "look", "apps", "accounts", "time", "mouse", "privacy", "update", "about" };
-        static readonly string[] Titles = { "Wi-Fi and internet", "Bluetooth and devices", "Display", "Sound", "Notifications", "Power and battery", "Storage", "Personalise", "Apps", "Accounts", "Time and language", "Mouse and keyboard", "Privacy and security", "Windows Update", "About this PC" };
+        static readonly string[] Titles = { "Wi-Fi and internet", "Bluetooth and devices", "Display", "Sound", "Notifications", "Power and battery", "Storage", "Customize", "Apps", "Accounts", "Time and language", "Mouse and keyboard", "Privacy and security", "Windows Update", "About this PC" };
         static readonly string[] Icons2 = { "wifi", "bluetooth", "desktop", "sound", "bell", "bolt", "drive", "style", "grid", "person", "clock", "mouse", "lock", "undo", "pc" };
         static readonly string[] Tints = { "#0A84FF", "#0A6CFF", "#5E5CE6", "#E0357A", "#E5484D", "#23A047", "#7C7C82", "#1E9AAE", "#0A84FF", "#7C7C82", "#E8860C", "#7C7C82", "#23A047", "#0A84FF", "#7C7C82" };
-        public static void Go(string key) { Core.Open(Core.Exe, "--settings=" + key); }
+        public static void Go(string key) { if (key == "look") Core.Open(Core.Exe, "--page=4"); else Core.Open(Core.Exe, "--settings=" + key); }
 
         readonly StackPanel list = new StackPanel { Margin = new Thickness(28, 0, 18, 24) }; readonly TextBlock title, status; readonly List<RadioButton> navs = new List<RadioButton>(); Action stopLooking; int page = -1;
         public SettingsWindow(string key)
@@ -208,7 +215,11 @@ namespace Remixer
             SourceInitialized += (s, e) => { uint pg = Native.RegisterWindowMessage(Message); HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook((IntPtr w, int msg, IntPtr wp, IntPtr lp, ref bool done) => { if (msg == pg && (int)wp >= 0 && (int)wp < navs.Count) navs[(int)wp].IsChecked = true; return IntPtr.Zero; }); };
             var hint = Ui.T("Find a setting", 14, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(14, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center; var find = new TextBox { FontSize = 14, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(10, 7, 10, 7) }; AutomationProperties.SetName(find, "Find a setting");
             var fg = new Grid(); fg.Children.Add(hint); fg.Children.Add(find); side.Children.Add(new Border { Child = fg, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Margin = new Thickness(2, 0, 2, 10) });
-            for (int i = 0; i < Keys.Length; i++) { int n = i; var row = Glyph.Row(Glyph.Tile(Icons2[i], Tints[i]), Titles[i]); ((TextBlock)row.Children[1]).MaxWidth = 170; var r = new RadioButton { Style = (Style)FindResource("Nav"), GroupName = "settings", Content = row }; AutomationProperties.SetName(r, Titles[i]); r.Checked += (s, e) => Show(n); navs.Add(r); side.Children.Add(r); }
+            for (int i = 0; i < Keys.Length; i++) { int n = i; var row = Glyph.Row(Glyph.Tile(Icons2[i], Tints[i]), Titles[i]); ((TextBlock)row.Children[1]).MaxWidth = 170; var r = new RadioButton { Style = (Style)FindResource("Nav"), GroupName = "settings", Content = row }; AutomationProperties.SetName(r, Titles[i]); r.Checked += (s, e) =>
+                {
+                    if (Keys[n] == "look") { Go("look"); Dispatcher.BeginInvoke((Action)(() => navs[Math.Max(0, page)].IsChecked = true)); } // all of that is on one page of the app
+                    else if (n != page) Show(n);
+                }; navs.Add(r); side.Children.Add(r); }
             find.TextChanged += (s, e) =>
             {
                 var q = find.Text.Trim(); hint.Visibility = find.Text == "" ? Visibility.Visible : Visibility.Collapsed; Func<string, bool> hit = x => x.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0;
@@ -244,7 +255,6 @@ namespace Remixer
                 case "notifications": NotificationsPage(); break;
                 case "power": PowerPage(); break;
                 case "storage": StoragePage(); break;
-                case "look": LookPage(); break;
                 case "apps": AppsPage(); break;
                 case "accounts": { var g = Group(); Kit.Row(g, Environment.UserName, "Signed in on " + Environment.MachineName); Rest("Your picture and details", "ms-settings:yourinfo", "Password, PIN and fingerprint", "ms-settings:signinoptions", "Email and accounts", "ms-settings:emailandaccounts", "Family and other people", "ms-settings:otherusers", "Backup", "ms-settings:backup"); break; }
                 case "time": TimePage(); break;
@@ -331,24 +341,28 @@ namespace Remixer
             Rest("Clean up temporary files", "ms-settings:storagesense", "Where new things are saved", "ms-settings:savelocations");
         }
 
-        void LookPage()
-        {
-            var g = Group(); Kit.Row(g, "Dark mode", "For Windows and your apps.", Kit.Switch("Dark mode", () => Hardware.DarkMode, on => { Hardware.DarkMode = on; Core.ReloadBars(); status.Text = "This window changes the next time you open it."; }));
-            Kit.Row(g, "Wallpaper", "Any picture on this PC.", Kit.Small("Choose", "Choose a wallpaper", () => { var f = Kit.Picture(this); if (f != null) status.Text = Core.SetWallpaper(f) ? "Wallpaper changed." : "Windows couldn\u2019t use that picture."; }));
-            Kit.Row(g, "Dock, top bar, desktop and colours", "The Customize page of the Remixer.", Kit.Small("Open", "Open Customize", () => Core.Open(Core.Exe, "--page=4"))); Rest("Themes", "ms-settings:themes", "Windows colours", "ms-settings:colors", "Lock screen", "ms-settings:lockscreen", "Fonts", "ms-settings:fonts");
-        }
-
         void AppsPage()
         {
-            var find = new TextBox { FontSize = 14, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 12), Background = Ui.Card, Foreground = Ui.Text, CaretBrush = Ui.Text, BorderBrush = Ui.Track }; AutomationProperties.SetName(find, "Find an app"); list.Children.Add(find); var g = Group(); Kit.Row(g, "Looking at your apps\u2026", null);
-            Rest("Default apps", "ms-settings:defaultapps", "Optional features", "ms-settings:optionalfeatures"); Head("Startup"); Kit.Row(Group(), "Apps that start with Windows", null, Kit.Small("Open", "Open startup apps", () => Core.Open(Core.Exe, "--page=1")));
-            Later(() => Pc.Apps(), all =>
+            var find = new TextBox { FontSize = 14, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 12), Background = Ui.Card, Foreground = Ui.Text, CaretBrush = Ui.Text, BorderBrush = Ui.Track }; AutomationProperties.SetName(find, "Find an app"); list.Children.Add(find); var all = new List<Pc.App>(); Action fill = () => { };
+            var top = Group(); Kit.Row(top, "Sort by", null, Kit.Choose("Sort by", Opt.Get("appsort"), new[] { "Biggest first", "Smallest first", "Name", "Newest first" }, t => { Opt.Set("appsort", t); fill(); })); var g = Group(); Kit.Row(g, "Looking at your apps\u2026", null);
+            Rest("Default apps", "ms-settings:defaultapps", "Optional features", "ms-settings:optionalfeatures"); Head("Startup"); Kit.Row(Group(), "Apps that start with Windows", null, Kit.Small("Open", "Open startup apps", () => Core.Open(Core.Exe, "--page=1"))); int mine = page;
+            fill = () =>
             {
-                Action fill = () =>
+                g.Children.Clear(); var l = all.Where(a => a.Name.IndexOf(find.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0); double most = Math.Max(1, all.Select(a => a.Bytes).DefaultIfEmpty(0).Max());
+                if (Opt.Is("appsort", "Biggest first")) l = l.OrderByDescending(a => a.Bytes); else if (Opt.Is("appsort", "Smallest first")) l = l.OrderBy(a => a.Bytes == 0 ? double.MaxValue : a.Bytes); else if (Opt.Is("appsort", "Newest first")) l = l.OrderByDescending(a => a.When);
+                foreach (var x in l)
                 {
-                    g.Children.Clear(); var l = all.Where(a => a.Name.IndexOf(find.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0).ToList(); if (l.Count == 0) Kit.Row(g, "No app matches", null);
-                    foreach (var x in l) { var a = x; Kit.Row(g, a.Name, a.Info + (a.Bytes > 0 ? "  \u00b7  " + Pc.Size(a.Bytes) : ""), Kit.Small("Uninstall", "Uninstall " + a.Name, async () => { if (!Bars.Confirm("Uninstall " + a.Name + "?")) return; status.Text = "Uninstalling " + a.Name + "\u2026"; string r; try { r = await Pc.Remove(a); } catch (Exception e) { r = "That didn\u2019t work: " + e.Message; } if (page == Array.IndexOf(Keys, "apps")) Show(page); status.Text = r; })); }
-                }; fill(); status.Text = all.Count + " apps"; var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; wait.Tick += (s, e) => { wait.Stop(); fill(); }; find.TextChanged += (s, e) => { wait.Stop(); wait.Start(); };
+                    var a = x; var size = Ui.T(a.Bytes > 0 ? Pc.Size(a.Bytes) : "\u2013", 15, null, FontWeights.SemiBold); size.Width = 78; size.TextAlignment = TextAlignment.Right; var bar = new Grid { Width = 80, Height = 6, Margin = new Thickness(12, 0, 0, 0) };
+                    bar.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); if (a.Bytes > 0) bar.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(4, 80 * a.Bytes / most) });
+                    Kit.Row(g, a.Name, a.Info + (a.When.Year > 2000 ? "  \u00b7  " + a.When.ToString("d MMM yyyy") : ""), bar, size, Kit.Small("Uninstall", "Uninstall " + a.Name, async () => { if (!Bars.Confirm("Uninstall " + a.Name + "?")) return; status.Text = "Uninstalling " + a.Name + "\u2026"; string r; try { r = await Pc.Remove(a); } catch (Exception e) { r = "That didn\u2019t work: " + e.Message; } if (page == Array.IndexOf(Keys, "apps")) Show(page); status.Text = r; }));
+                }
+                if (g.Children.Count == 0) Kit.Row(g, "No app matches", null); status.Text = all.Count + " apps, " + Pc.Size(all.Sum(a => a.Bytes)) + " together";
+            };
+            Later(() => Pc.Apps(), found =>
+            {
+                all = found; fill(); var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; wait.Tick += (s, e) => { wait.Stop(); fill(); }; find.TextChanged += (s, e) => { wait.Stop(); wait.Start(); };
+                var unknown = found.Where(a => a.Bytes == 0).ToList(); if (unknown.Count == 0) return; status.Text += ". Measuring the rest\u2026";
+                new System.Threading.Thread(() => { foreach (var a in unknown) { if (page != mine) return; a.Bytes = Pc.Measure(a.Dir, () => page != mine); } Dispatcher.BeginInvoke((Action)(() => { if (page == mine && all == found) fill(); })); }) { IsBackground = true, Priority = System.Threading.ThreadPriority.Lowest }.Start();
             });
         }
 

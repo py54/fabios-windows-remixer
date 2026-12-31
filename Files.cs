@@ -363,12 +363,9 @@ namespace Remixer
             w.Content = new Border { Child = s, Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(24), Padding = new Thickness(24) }; w.Loaded += (o, e) => { b.Focus(); int dot = title == "New folder" || title == "Rename" && Directory.Exists(IOPath.Combine(here, value)) ? -1 : value.LastIndexOf('.'); b.Select(0, dot > 0 ? dot : value.Length); }; w.ShowDialog(); return r;
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct OP { public IntPtr hwnd; public uint func; public string from, to; public ushort flags; [MarshalAs(UnmanagedType.Bool)] public bool aborted; public IntPtr map; public string title; }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref OP o);
         bool Shell(int func, List<string> from, string to, int flags)
         {
-            if (IntPtr.Size != 8) return false; var o = new OP { hwnd = new WindowInteropHelper(this).Handle, func = (uint)func, from = string.Join("\0", from) + "\0\0", to = to == null ? null : to + "\0\0", flags = (ushort)flags };
-            int r = SHFileOperationW(ref o); Read(false); if (r != 0 && !o.aborted) status.Text = "Windows couldn\u2019t finish that. Nothing was forced."; return r == 0 && !o.aborted;
+            bool stopped, ok = Native.FileOp(new WindowInteropHelper(this).Handle, func, from, to, flags, out stopped); Read(false); if (!ok && !stopped) status.Text = "Windows couldn\u2019t finish that. Nothing was forced."; return ok;
         }
     }
 
@@ -382,12 +379,13 @@ namespace Remixer
             var root = new Grid(); root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(sideWidth) }); root.ColumnDefinitions.Add(new ColumnDefinition()); side = new StackPanel(); root.Children.Add(new Border { Background = Ui.Side, Padding = new Thickness(10, 26, 10, 10), Child = new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } });
             Ui.Idle(w); main = new Grid(); Grid.SetColumn(main, 1); root.Children.Add(main); var c = Caps(w, root); Grid.SetColumn(c, 1); root.Children.Add(c); w.Content = root;
         }
+        // Two squares for a window you can make big, one square while it is big.
         public static StackPanel Caps(Window w, FrameworkElement root)
         {
             var p = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 6, 0) };
             Func<string, string, Action, Button> cap = (g, n, a) => { var b = new Button { Style = (Style)Application.Current.FindResource("Win"), ToolTip = n, Content = Glyph.Of(g, 19, null, 1.7) }; AutomationProperties.SetName(b, n); System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b, true); b.Click += (s, e) => a(); p.Children.Add(b); return b; };
-            cap("min", "Minimise", () => w.WindowState = WindowState.Minimized); cap("max", "Maximise", () => w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); cap("close", "Close", w.Close).Tag = "close";
-            w.StateChanged += (s, e) => { bool big = w.WindowState == WindowState.Maximized; root.Margin = new Thickness(big ? 7 : 0); }; return p;
+            cap("min", "Minimise", () => w.WindowState = WindowState.Minimized); var size = cap("max", "Maximise", () => w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); cap("close", "Close", w.Close).Tag = "close";
+            w.StateChanged += (s, e) => { bool big = w.WindowState == WindowState.Maximized; size.Content = Glyph.Of(big ? "one" : "max", 19, null, 1.7); size.ToolTip = big ? "Make smaller" : "Maximise"; AutomationProperties.SetName(size, (string)size.ToolTip); root.Margin = new Thickness(big ? 7 : 0); }; return p;
         }
     }
 }

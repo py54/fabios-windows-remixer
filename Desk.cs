@@ -25,16 +25,15 @@ namespace Remixer
         interface IView
         {
             void A(); void B(); void C(); [PreserveSig] int Item(int i, out IntPtr id); [PreserveSig] int ItemCount(uint flags, out int n); void F(); void G(); void H();
-            [PreserveSig] int GetItemPosition(IntPtr id, out Native.POINT p); [PreserveSig] int GetSpacing(ref Native.POINT p); void K(); void L(); void M(); [PreserveSig] int SelectAndPositionItems(int n, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] ids, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] Native.POINT[] at, uint flags);
+            [PreserveSig] int GetItemPosition(IntPtr id, out Native.POINT p); [PreserveSig] int GetSpacing(ref Native.POINT p); void K(); void L(); [PreserveSig] int SelectItem(int i, uint flags); [PreserveSig] int SelectAndPositionItems(int n, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] ids, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] Native.POINT[] at, uint flags);
             void O(); void P(); void Q(); void R(); void S(); void T(); void U(); [PreserveSig] int SetCurrentFolderFlags(uint mask, uint flags); [PreserveSig] int GetCurrentFolderFlags(out uint flags);
-            void X(); void Y(); void Z(); [PreserveSig] int GetItem(int i, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); void A2(); void B2(); void C2(); void D2(); void E2(); [PreserveSig] int SetViewModeAndIconSize(int mode, int size); [PreserveSig] int GetViewModeAndIconSize(out int mode, out int size);
+            void X(); void Y(); void Z(); [PreserveSig] int GetItem(int i, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); void A2(); void B2(); void C2(); [PreserveSig] int GetSelectionState(IntPtr id, out uint state); void E2(); [PreserveSig] int SetViewModeAndIconSize(int mode, int size); [PreserveSig] int GetViewModeAndIconSize(out int mode, out int size);
         }
-        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool WorkArea(int a, int b, out Native.RECT r, int f);
 
         const string Cells = Core.AppKey + "\\Desktop";
         const uint AutoArrange = 1, Snap = 4;
         static readonly object gate = new object();
-        class Spot { public IntPtr Id; public string Name; public Native.POINT At; }
+        class Spot { public int Index; public string Path; public IntPtr Id; public string Name; public Native.POINT At; }
         class Shape
         {
             public int Cols, Rows, X, Y, W, H, Icon, IconPx;
@@ -52,7 +51,7 @@ namespace Remixer
         static List<Spot> Read(IView v)
         {
             var l = new List<Spot>(); int n; v.ItemCount(2, out n); var iid = typeof(IItem).GUID;
-            for (int i = 0; i < n; i++) { var s = new Spot(); object o; if (v.Item(i, out s.Id) != 0) continue; l.Add(s); v.GetItemPosition(s.Id, out s.At); if (v.GetItem(i, ref iid, out o) == 0) ((IItem)o).GetDisplayName(0x80018001, out s.Name); s.Name = s.Name ?? "?" + i; }
+            for (int i = 0; i < n; i++) { var s = new Spot { Index = i }; object o; if (v.Item(i, out s.Id) != 0) continue; l.Add(s); v.GetItemPosition(s.Id, out s.At); if (v.GetItem(i, ref iid, out o) == 0) { ((IItem)o).GetDisplayName(0x80018001, out s.Name); ((IItem)o).GetDisplayName(0x80058000, out s.Path); } s.Name = s.Name ?? "?" + i; }
             return l;
         }
         static void Free(List<Spot> l) { foreach (var s in l) Marshal.FreeCoTaskMem(s.Id); }
@@ -62,7 +61,7 @@ namespace Remixer
         static Shape For(int icons)
         {
             var sizes = new[] { new[] { 8, 4 }, new[] { 12, 6 }, new[] { 16, 8 }, new[] { 20, 10 } }; int i = Opt.Is("cells", "Big") ? 0 : Opt.Is("cells", "Small") ? 2 : 1; while (i < 3 && sizes[i][0] * sizes[i][1] < icons) i++;
-            Native.RECT a; WorkArea(0x30, 0, out a, 0); double k = Ui.Scale, dock = Core.BarsRunning ? (DockBar.IconSize + 34) * k : 0; var s = new Shape { Cols = sizes[i][0], Rows = sizes[i][1], X = a.L - Native.GetSystemMetrics(76), Y = a.T - Native.GetSystemMetrics(77) };
+            var a = Native.WorkArea; double k = Ui.Scale, dock = Core.BarsRunning ? (DockBar.IconSize + 34) * k : 0; var s = new Shape { Cols = sizes[i][0], Rows = sizes[i][1], X = a.L - Native.GetSystemMetrics(76), Y = a.T - Native.GetSystemMetrics(77) };
             s.W = (a.R - a.L) / s.Cols; s.H = (int)((a.B - a.T - dock) / s.Rows); s.Icon = (int)Math.Max(24, Math.Min(256, Math.Min(s.W * 0.6, s.H - 46 * k) / k)); s.IconPx = (int)(s.Icon * k); return s;
         }
         static bool Near(Native.POINT a, Native.POINT b) { return Math.Abs(a.X - b.X) < 4 && Math.Abs(a.Y - b.Y) < 4; }
@@ -85,11 +84,56 @@ namespace Remixer
                         foreach (var x in order) { var at = k.GetValue(x.Name) as string; if (at != null && (all || Near(s.At(at), x.At)) && free.Remove(at)) cell[x] = at; }
                         foreach (var x in order) if (!cell.ContainsKey(x) && free.Count > 0) { cell[x] = all ? free[0] : free.OrderBy(f => Far(s.At(f), x.At)).First(); free.Remove(cell[x]); k.SetValue(x.Name, cell[x]); }
                     }
-                    var move = cell.Keys.Where(x => all || !Near(s.At(cell[x]), x.At)).ToList(); Put(v, move, move.Select(x => s.At(cell[x])).ToList()); using (var k = Registry.CurrentUser.CreateSubKey(Cells)) k.SetValue("for", s.ToString()); // the app and the Dock both need to know
+                    var move = cell.Keys.Where(x => all || !Near(s.At(cell[x]), x.At)).ToList(); Put(v, move, move.Select(x => s.At(cell[x])).ToList()); if (all) using (var k = Registry.CurrentUser.CreateSubKey(Cells)) k.SetValue("for", s.ToString()); // the app and the Dock both need to know
                 }
                 finally { Free(icons); }
             }
         }
+
+        // ---- Our own right-click menu
+        // What was clicked. Files has more than one when several are selected. A thing of Windows itself, such as the Recycle Bin, has only a Name.
+        public class Hit { public string Name, Label; public List<string> Files = new List<string>(); }
+        static bool OnDesktop(string p) { var d = p == null ? null : System.IO.Path.GetDirectoryName(p); return d != null && new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }.Any(f => string.Equals(Environment.GetFolderPath(f), d, StringComparison.OrdinalIgnoreCase)); }
+        // Null: the empty desktop.
+        public static Hit Under(Native.POINT p)
+        {
+            lock (gate)
+            {
+                var v = View(); var all = Read(v); try
+                {
+                    double k = Ui.Scale; int m, size; v.GetViewModeAndIconSize(out m, out size); double px = size * k, x = p.X - Native.GetSystemMetrics(76), y = p.Y - Native.GetSystemMetrics(77);
+                    var s = all.FirstOrDefault(i => Math.Abs(x - i.At.X - px / 2) <= px / 2 + 14 * k && y >= i.At.Y - 4 && y <= i.At.Y + px + 36 * k); if (s == null) return null;
+                    Func<Spot, bool> picked = i => { uint st; return v.GetSelectionState(i.Id, out st) == 0 && (st & 1) != 0; }; if (!picked(s)) v.SelectItem(s.Index, 0x40000005);
+                    // Your own folder can be an icon too, and its path is the real folder. Only what lies in the Desktop folder counts as a file here.
+                    var h = new Hit { Name = s.Name, Label = System.IO.Path.GetFileNameWithoutExtension(s.Name) }; if (OnDesktop(s.Path)) { h.Files.Add(s.Path); h.Files.AddRange(all.Where(i => i != s && picked(i) && OnDesktop(i.Path)).Select(i => i.Path)); } return h;
+                }
+                finally { Free(all); }
+            }
+        }
+
+        // ---- Off the desktop, but not deleted: files wait in a folder of ours, and things of Windows itself are switched off the way Windows does it.
+        public static string Shelf { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "FabiosWindowsRemixer\\Off the desktop"); } }
+        const string Off = Core.AppKey + "\\OffDesktop", Hide = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
+        public static bool CanTakeOff(Hit h) { return h.Files.Count > 0 || h.Name.StartsWith("::{"); }
+        public static void TakeOff(Hit h)
+        {
+            bool stopped; if (h.Files.Count > 0) { System.IO.Directory.CreateDirectory(Shelf); Native.FileOp(IntPtr.Zero, 1, h.Files, Shelf, 0x8 | 0x40, out stopped); return; }
+            var id = h.Name.Substring(2); using (var k = Registry.CurrentUser.CreateSubKey(Off)) if (k.GetValue(id) == null) k.SetValue(id, Core.Pack(Core.Read(Registry.CurrentUser, Hide, id)));
+            using (var k = Registry.CurrentUser.CreateSubKey(Hide)) k.SetValue(id, 1); Refresh();
+        }
+        static void Refresh() { Native.SHChangeNotify(0x8000000, 0x1000, IntPtr.Zero, IntPtr.Zero); }
+        // What is off now: the file or the id, and its name.
+        public static Dictionary<string, string> TakenOff()
+        {
+            var d = new Dictionary<string, string>(); if (System.IO.Directory.Exists(Shelf)) foreach (var f in System.IO.Directory.GetFileSystemEntries(Shelf)) d[f] = f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ? System.IO.Path.GetFileNameWithoutExtension(f) : System.IO.Path.GetFileName(f);
+            using (var k = Registry.CurrentUser.OpenSubKey(Off)) if (k != null) foreach (var n in k.GetValueNames()) d[n] = Core.Read(Registry.ClassesRoot, "CLSID\\" + n, "") as string ?? "A Windows icon"; return d;
+        }
+        public static bool PutBack(string what)
+        {
+            if (!what.StartsWith("{")) { bool stopped; return Native.FileOp(IntPtr.Zero, 1, new[] { what }, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), 0x8 | 0x40, out stopped); }
+            using (var k = Registry.CurrentUser.CreateSubKey(Off)) using (var h = Registry.CurrentUser.CreateSubKey(Hide)) { var old = Core.Unpack(k.GetValue(what) as string); if (old == null) h.DeleteValue(what, false); else h.SetValue(what, old); k.DeleteValue(what, false); } Refresh(); return true;
+        }
+        public static void PutAllBack() { foreach (var x in TakenOff().Keys) try { PutBack(x); } catch { } try { System.IO.Directory.Delete(Shelf); } catch { } } // only an empty folder goes
 
         // Every icon as "x|y|name", for the way back.
         public static string[] Spots() { var l = Read(View()); Free(l); return l.Select(s => s.At.X + "|" + s.At.Y + "|" + s.Name).ToArray(); }
