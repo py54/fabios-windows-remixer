@@ -18,7 +18,7 @@ function Ui($name, $type) { $r = [Windows.Automation.AutomationElement]::RootEle
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $T = [Windows.Automation.ControlType]
 function Nav($n) { $e = Ui $n $T::RadioButton; if ($e) { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { Check "page $n" $false }; Start-Sleep 2 }
 function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Sleep 1; $r = $e.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 5 } else { Check "switch $n" $false } }
-if ($env:PART -eq 'settings') { . ./test-settings.ps1 }
+if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
 if ($env:PART -eq 'files') { . ./test-full.ps1; . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
 Shot '00-before'; $tray = [W]::FindWindow('Shell_TrayWnd', $null); "tray $tray, explorer $(@(Get-Process explorer -ea 0).Count)"
 $wall0 = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper; $dvr0 = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled
