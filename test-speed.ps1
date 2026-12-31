@@ -18,3 +18,13 @@ function StartSpeed($file, $name) {
 $old = "$env:TEMP\rxold"; mkdir $old -Force | Out-Null; Invoke-WebRequest 'https://github.com/py54/fabios-windows-remixer/releases/latest/download/FabiosWindowsRemixer.exe' -OutFile "$old\FabiosWindowsRemixer.exe" -UseBasicParsing
 $was = StartSpeed "$old\FabiosWindowsRemixer.exe" 'released'
 $now = StartSpeed $exe 'new'; Check "Start is quick ($now ms, released version $was ms)" ($now -gt 0 -and $now -le 200)
+# Scrolling 3000 files and moving over the Dock: how much processor time it costs, next to the released version.
+$many = "$env:TEMP\rxmany"; mkdir $many -Force | Out-Null; 1..3000 | % { [IO.File]::WriteAllText("$many\file$_.txt", 'x') }
+function Cost($file, $name) {
+    $p = Start-Process $file '--files', $many -PassThru; Start-Sleep 5; $p.Refresh(); $r = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).Current.BoundingRectangle; [W]::SetCursorPos([int]($r.X + $r.Width * 0.6), [int]($r.Y + $r.Height * 0.6)) | Out-Null; Start-Sleep 1; $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds
+    1..60 | % { [W]::mouse_event(0x800, 0, 0, $(if ($_ -le 40) { [uint32]4294967176 } else { [uint32]120 }), 0); Start-Sleep -m 40 }; Start-Sleep 1; $p.Refresh(); $files = [int]($p.TotalProcessorTime.TotalMilliseconds - $c); $mb = [int]($p.PrivateMemorySize64 / 1MB); Stop-Process -Id $p.Id -Force
+    Start-Process $file '--bars'; Start-Sleep 10; $p = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').ProcessId; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $c = $p.TotalProcessorTime.TotalMilliseconds
+    1..120 | % { [W]::SetCursorPos([int]($b.Width / 2 + 120 * [math]::Sin($_ / 8)), $b.Height - 40) | Out-Null; Start-Sleep -m 25 }; Start-Sleep 1; $p.Refresh(); $dock = [int]($p.TotalProcessorTime.TotalMilliseconds - $c); if ($name -eq 'new') { Shot 's-dock' | Out-Null }; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2
+    Write-Host "COST ${name}: scrolling $files ms, Dock $dock ms, Files memory $mb MB"; $files; $dock
+}
+$a = Cost "$old\FabiosWindowsRemixer.exe" 'released'; $c = Cost $exe 'new'; Check "scrolling is lighter ($($c[0]) ms, was $($a[0]) ms)" ($c[0] -lt $a[0]); Check "Dock is lighter ($($c[1]) ms, was $($a[1]) ms)" ($c[1] -lt $a[1]); Remove-Item $many -Recurse -Force

@@ -20,7 +20,7 @@ namespace Remixer
     // The Dock and menu bar live in their own small process, so closing the main window frees its memory.
     public static class Bars
     {
-        static MenuBar bar; static DockBar dock; static int tick; static bool full; public static bool ShowTaskbar; static KeyHook keys; static Native.WinEvent watch; static IntPtr watched;
+        static MenuBar bar; static DockBar dock; static int tick; static bool full; public static bool ShowTaskbar; static KeyHook keys; static Native.WinEvent watch, front; static IntPtr watched;
         public static double DockHeight { get { return dock == null ? 80 : dock.PixelHeight / dock.Scale; } }
         public static string TimeFormat { get { return Opt.Is("clock", "24 hour") ? "HH:mm" : "h:mm tt"; } }
         public static void OpenStart() { if (Opt.Is("start", "Custom")) Pop.Toggle(() => StartMenu.One); else Native.WinKey('\0'); }
@@ -56,25 +56,30 @@ namespace Remixer
             Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare();
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
             // The Dock keeps the app up to date by itself, but never in the middle of a game or while the main window is open.
-            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { upd.Interval = TimeSpan.FromHours(3); if (!full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(app)); }; upd.Start();
+            var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(app)); }; upd.Start();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
+            // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
+            front = (h, ev, w, o, c, th, tm) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);
             app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
         }
 
         static void SelfUpdate(Application app)
         {
             try { var i = Updater.Check(); if (i == null) return; Updater.Install(i, p => { }); } catch { return; }
-            app.Dispatcher.BeginInvoke((Action)(() => { restart = true; app.Shutdown(); }));
+            updated = true; // Tick restarts the Dock, but not while a game fills the screen
         }
-        static bool restart;
+        static bool restart; static volatile bool updated;
 
         static void Tick()
         {
             var fg = Native.GetForegroundWindow(); var cls = Native.ClassOf(fg); int w = Native.GetSystemMetrics(0), h = Native.GetSystemMetrics(1);
             var r = Rect(fg); bool desk = cls == "Progman" || cls == "WorkerW" || cls == "" || fg == bar.Handle || fg == dock.Handle;
-            bool nowFull = !desk && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); Ui.Rest(1); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
-            if (full) return; if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
+            // A maximised window with a title bar can also reach past every edge, but that is not full screen.
+            bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
+            bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
+            if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
             // Move out of the way when the front window covers the Dock. The bottom edge brings it back.
             bool covered = !desk && !Native.IsIconic(fg) && cls != "Windows.UI.Core.CoreWindow" && r.B > h - dock.PixelHeight && r.R > w / 2 - dock.PixelWidth / 2 && r.L < w / 2 + dock.PixelWidth / 2;
@@ -200,7 +205,9 @@ namespace Remixer
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null) foreach (var p in f) Keep(p); };
         }
         static Color Tint(string light, string dark) { var a = Opt.Is("plate", "Clear") ? "73" : Opt.Is("plate", "Solid") ? "FF" : "D0"; return ((SolidColorBrush)Ui.Pick("#" + a + light, "#" + a + dark)).Color; }
-        public override void Place() { Width = SystemParameters.PrimaryScreenWidth; Left = 0; Top = SystemParameters.PrimaryScreenHeight - Height; Raise(); }
+        // Only as wide as it needs to be, with room for the icons to grow: a see-through window is drawn as a whole for every frame.
+        double Row { get { return items.Count * (Unit + Gap) + (sep != null ? 13 : 0); } }
+        public override void Place() { Width = Math.Min(SystemParameters.PrimaryScreenWidth, Row + 360); Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = SystemParameters.PrimaryScreenHeight - Height; Raise(); }
         public void Slide(bool show)
         {
             if (show == shown) return; shown = show; if (show) Raise(); else { mouse = -1; Aim(); }
@@ -216,7 +223,7 @@ namespace Remixer
         // Magnify the icons near the pointer; only runs while something is moving.
         void Aim()
         {
-            double total = items.Count * (Unit + Gap) + (sep != null ? 13 : 0), x = ActualWidth / 2 - total / 2; hot = null; int si = sep == null ? -1 : row.Children.IndexOf(sep), n = 0;
+            double x = Width / 2 - Row / 2; hot = null; int si = sep == null ? -1 : row.Children.IndexOf(sep), n = 0;
             foreach (var i in items)
             {
                 if (n++ == si) x += 13; double c = x + (Unit + Gap) / 2, d = Math.Abs(mouse - c); x += Unit + Gap;
@@ -228,7 +235,7 @@ namespace Remixer
         {
             bool more = false;
             foreach (var i in items) { double d = i.Target - i.Size; if (Math.Abs(d) < 0.004) i.Size = i.Target; else { i.Size += d * 0.35; more = true; } i.Icon.Width = i.Icon.Height = Unit * i.Size; i.Cell.Width = Unit * i.Size + Gap; }
-            if (hot != null) { labelText.Text = hot.Name; label.Visibility = Visibility.Visible; label.Measure(new Size(400, 60)); var p = hot.Cell.TranslatePoint(new Point(hot.Cell.ActualWidth / 2, 0), over); Canvas.SetLeft(label, p.X - label.DesiredSize.Width / 2); Canvas.SetTop(label, p.Y - 36); }
+            if (hot != null) { labelText.Text = hot.Name; label.Visibility = Visibility.Visible; label.Measure(new Size(400, 60)); var p = hot.Cell.TranslatePoint(new Point(hot.Cell.ActualWidth / 2, 0), over); Canvas.SetLeft(label, Math.Max(0, Math.Min(Width - label.DesiredSize.Width, p.X - label.DesiredSize.Width / 2))); Canvas.SetTop(label, p.Y - 36); }
             else label.Visibility = Visibility.Collapsed;
             if (!more) { moving = false; CompositionTarget.Rendering -= Step; }
         }
@@ -336,7 +343,7 @@ namespace Remixer
                 if (!split && (!i.Pinned || i == trash)) { split = true; row.Children.Add(sep = new Rectangle { Width = 1, Height = Unit - 6, Fill = Ui.Dim, Opacity = 0.4, Margin = new Thickness(6, 0, 6, 10), VerticalAlignment = VerticalAlignment.Bottom }); }
                 row.Children.Add(i.Cell); items.Add(i);
             }
-            Aim();
+            Place(); Aim();
         }
     }
 }

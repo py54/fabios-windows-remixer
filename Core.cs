@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace Remixer
 {
@@ -481,7 +481,7 @@ namespace Remixer
         public static int ProcessCount() { return ProcessIds().Length; }
         [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int s);
         public static int SessionOf(int pid) { int s; return ProcessIdToSessionId(pid, out s) ? s : -1; }
-        public class Session { public int Id, Programs; public string Name; }
+        public class Session { public int Id, Programs; public long Bytes; public string Name; }
         [StructLayout(LayoutKind.Sequential)] struct WTS { public int id; public IntPtr name; public int state; }
         [DllImport("wtsapi32.dll")] static extern bool WTSEnumerateSessionsW(IntPtr server, int zero, int version, out IntPtr list, out int count);
         [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(IntPtr server, int id, int what, out IntPtr text, out int bytes);
@@ -493,7 +493,7 @@ namespace Remixer
             for (int i = 0; i < n; i++)
             {
                 var s = (WTS)Marshal.PtrToStructure(p + i * Marshal.SizeOf(typeof(WTS)), typeof(WTS)); IntPtr t; int b; if (s.id == me || !WTSQuerySessionInformationW(IntPtr.Zero, s.id, 5, out t, out b)) continue;
-                var user = Marshal.PtrToStringUni(t); WTSFreeMemory(t); if (!string.IsNullOrEmpty(user)) l.Add(new Session { Id = s.id, Name = user, Programs = Process.GetProcesses().Count(x => x.SessionId == s.id) }); // ProcessIdToSessionId needs admin for other accounts
+                var user = Marshal.PtrToStringUni(t); WTSFreeMemory(t); if (!string.IsNullOrEmpty(user)) { var theirs = Process.GetProcesses().Where(x => x.SessionId == s.id).ToList(); l.Add(new Session { Id = s.id, Name = user, Programs = theirs.Count, Bytes = theirs.Sum(x => Math.Min(x.WorkingSet64, x.PrivateMemorySize64)) }); } // ProcessIdToSessionId needs admin for other accounts
             }
             WTSFreeMemory(p); return l;
         }
@@ -519,6 +519,7 @@ namespace Remixer
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc e, IntPtr p);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);

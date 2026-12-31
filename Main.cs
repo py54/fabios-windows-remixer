@@ -33,8 +33,8 @@ namespace Remixer
                 var r = Core.Uninstall(); if (!quiet) MessageBox.Show(r ?? "Uninstalled. Windows is back to how it was.", Core.AppName); return r == null ? 0 : 1;
             }
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            // No 3D device: it saves memory and leaves the graphics chip to your game.
-            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            // Only the Dock draws without the graphics chip: see-through windows are slower with it, and a game keeps the chip to itself. Files and the main window need it to scroll smoothly.
+            if (args.Length > 0 && args[0] == "--bars") RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
@@ -71,7 +71,9 @@ namespace Remixer
             g.Children.Add(new GeometryDrawing(new SolidColorBrush(C(Dark ? "#1C1C1F" : "#F2F2F7")), null, all));
             Action<string, double, double, double> glow = (c, x, y, r) => { var k = C(c); g.Children.Add(new GeometryDrawing(new RadialGradientBrush(k, Color.FromArgb(0, k.R, k.G, k.B)) { Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = r, RadiusY = r }, null, all)); };
             string t = Dark ? "38" : "30"; glow("#" + t + ((SolidColorBrush)Accent).Color.ToString().Substring(3), 0.0, 1.0, 0.8); glow("#" + t + "8E7BFF", 1.0, 0.0, 0.75);
-            var b = new DrawingBrush(g) { Stretch = Stretch.Fill }; b.Freeze(); return b;
+            // Painted once into a small picture. Working out the glows again for every frame made scrolling heavy.
+            var v = new DrawingVisual(); using (var c = v.RenderOpen()) { c.PushTransform(new ScaleTransform(2.56, 2.56)); c.DrawDrawing(g); } var pic = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32); pic.Render(v); pic.Freeze();
+            var b = new ImageBrush(pic) { Stretch = Stretch.Fill }; b.Freeze(); return b;
         }
 
         public static void Init(Application app)
@@ -304,7 +306,7 @@ namespace Remixer
                 if (page != 0 || !list.Children.Contains((UIElement)g.Parent)) return; g.Children.Clear(); if (t.IsFaulted) { Row(g, "Couldn\u2019t look at what uses it", "Open this page again to retry."); return; }
                 foreach (var x in t.Result.others)
                 {
-                    var o = x; Row(g, o.Name + " is still signed in", o.Programs + " programs run in the background for that account.", Act("Sign out", "Sign out " + o.Name, () =>
+                    var o = x; Row(g, o.Name + " is still signed in", o.Programs + " programs run in the background for that account, using about " + (o.Bytes / 1048576).ToString("N0") + " MB.", Act("Sign out", "Sign out " + o.Name, () =>
                     { if (!busy && Bars.Confirm("Sign out " + o.Name + "?\n\nAnything that account has open closes. Work it didn\u2019t save is lost.")) Work("Signing out " + o.Name + "\u2026", () => Core.SignOut(o.Id), o.Name + " is signed out."); }));
                 }
                 var a = t.Result.apps.Take(3).Select(x => x.Name + " " + (x.Bytes / 1048576).ToString("N0") + " MB").ToArray(); if (a.Length > 0) Row(g, "Close what you\u2019re not using", "Biggest now: " + string.Join(", ", a), Act("Choose", "Choose apps to close", () => navs[2].IsChecked = true));
