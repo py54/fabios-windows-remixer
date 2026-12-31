@@ -25,7 +25,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Everything off until he turns it on. Switches act at once and can be undone.
 - Calm, Apple-like look: System Settings style sidebar with coloured icon tiles, soft glass cards, segmented controls, system-blue default. Simple and not confusing.
 - Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
-- Speed comes before a low number for the Dock (about 31 MB): Start is made ahead of time and only shown. The Dock is never trimmed while in use, because loading it back made the Windows button lag. The the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and every window draws without the graphics chip.
+- Speed comes before a low number for the Dock (about 31 MB): Start is made ahead of time and only shown. The Dock is never trimmed while in use, because loading it back made the Windows button lag. The main window stays under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and every window draws without the graphics chip.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
 - Must stay pinnable to the taskbar: keep the same file path and don't set an app ID.
 - Uninstall must put the whole PC back to normal. Never leave the taskbar hidden, even after a crash.
