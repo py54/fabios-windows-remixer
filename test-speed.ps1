@@ -8,9 +8,10 @@ public static class Eye {
  public static int[] Click(int x,int y,int w,int h) { int last=Look(x,y,w,h), first=-1, end=0, n=0; mouse_event(2,0,0,0,IntPtr.Zero); mouse_event(4,0,0,0,IntPtr.Zero); var s=Stopwatch.StartNew(); while (s.ElapsedMilliseconds<5000 && (first<0 || s.ElapsedMilliseconds-end<600)) { int k=Look(x,y,w,h); if (k!=last) { last=k; end=(int)s.ElapsedMilliseconds; if (first<0) first=end; n++; } } return new[]{first,end,n}; }
 }
 "@
-function StartSpeed($file, $name) {
+Add-Type 'using System; using System.Runtime.InteropServices; public static class E { [DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr h); }'
+function StartSpeed($file, $name, $rested) {
     Start-Process $file '--bars'; Start-Sleep 14; $s = Ui 'Start' $T::Custom; if (!$s) { $s = Ui 'Search' $T::Button }; $r = $s.Current.BoundingRectangle; $all = @()
-    foreach ($i in 1..6) { [W]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null; Start-Sleep -m 900; $m = [Eye]::Click(300, 200, 400, 300); $all += , $m; if ($i -eq 1) { Shot "s-$name" | Out-Null }; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -m $(if ($i -eq 5) { 9000 } else { 1200 }) }
+    foreach ($i in 1..6) { [W]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null; Start-Sleep -m 900; if ($rested) { $dp = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($file))'" | ? CommandLine -match '--bars').ProcessId; [void][E]::EmptyWorkingSet($dp.Handle); Start-Sleep -m 300 }; $m = [Eye]::Click(300, 200, 400, 300); $all += , $m; if ($i -eq 1) { Shot "s-$name" | Out-Null }; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -m $(if ($i -eq 5) { 9000 } else { 1200 }) }
     $id = (Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($file))'" | ? CommandLine -match '--bars').ProcessId; Start-Sleep 5; $p = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$id"
     Write-Host "SPEED $name first change ms: $(($all | % { $_[0] }) -join ' ') | finished ms: $(($all | % { $_[1] }) -join ' ') | frames: $(($all | % { $_[2] }) -join ' ') | Dock memory $([int]($p.WorkingSetPrivate / 1MB)) MB"
     Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($file))'" | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }; Start-Sleep 3; ($all | % { $_[1] } | sort)[3]
@@ -18,6 +19,7 @@ function StartSpeed($file, $name) {
 $old = "$env:TEMP\rxold"; mkdir $old -Force | Out-Null; Invoke-WebRequest 'https://github.com/py54/fabios-windows-remixer/releases/latest/download/FabiosWindowsRemixer.exe' -OutFile "$old\FabiosWindowsRemixer.exe" -UseBasicParsing
 $was = StartSpeed "$old\FabiosWindowsRemixer.exe" 'released'
 $now = StartSpeed $exe 'new'; Check "Start is quick ($now ms, released version $was ms)" ($now -gt 0 -and $now -le 200)
+$cold = StartSpeed $exe 'rested' $true; Check "Start is quick after the Dock gave its memory back ($cold ms)" ($cold -gt 0 -and $cold -le 250)
 # Scrolling 3000 files and moving over the Dock: how much processor time it costs, next to the released version. The same run varies by about 20%, so the limit is 30%.
 $many = "$env:TEMP\rxmany"; mkdir $many -Force | Out-Null; 1..3000 | % { [IO.File]::WriteAllText("$many\file$_.txt", 'x') }
 function Used($p, $act) { $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; & $act; Start-Sleep 1; $p.Refresh(); [int]($p.TotalProcessorTime.TotalMilliseconds - $c) }

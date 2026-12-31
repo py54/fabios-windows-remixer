@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace Remixer
 {
@@ -498,7 +498,7 @@ namespace Remixer
             WTSFreeMemory(p); return l;
         }
         public static bool SignOut(int id) { return OtherSessions().Any(s => s.Id == id) && WTSLogoffSession(IntPtr.Zero, id, true); }
-        [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+        [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
         public static int DaysOn { get { return (int)(GetTickCount64() / 86400000); } }
         [StructLayout(LayoutKind.Sequential)] struct PMC { public int cb, faults; public IntPtr peakWs, ws, qpp, qp, qpnp, qnp, pagefile, peakPagefile; }
         [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, out PMC c, int cb);

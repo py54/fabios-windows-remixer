@@ -52,14 +52,15 @@ namespace Remixer
 
     public class Link
     {
-        public string Name, Uri, Words; Link(string n, string u, string w) { Name = n; Uri = u; Words = w; }
+        public string Name, Key, Words; Link(string n, string k, string w) { Name = n; Key = k; Words = w; }
+        public void Open() { SettingsWindow.Go(Key); }
         public static readonly Link[] All = {
-            new Link("Wi-Fi","ms-settings:network-wifi","internet network"), new Link("Bluetooth and devices","ms-settings:bluetooth","headphones mouse controller printer"), new Link("Display","ms-settings:display","screen resolution scale brightness night light"),
-            new Link("Sound","ms-settings:sound","volume speaker microphone"), new Link("Power and battery","ms-settings:powersleep","sleep"), new Link("Notifications","ms-settings:notifications","do not disturb"),
-            new Link("Wallpaper and themes","ms-settings:personalization","background colours lock screen"), new Link("Installed apps","ms-settings:appsfeatures","uninstall remove"), new Link("Default apps","ms-settings:defaultapps","browser"),
-            new Link("Storage","ms-settings:storagesense","disk space clean"), new Link("Touchpad","ms-settings:devices-touchpad","gestures scroll"), new Link("Mouse","ms-settings:mousetouchpad","pointer speed"), new Link("Language and keyboard","ms-settings:regionlanguage","typing"),
-            new Link("Date and time","ms-settings:dateandtime","clock time zone"), new Link("Your account","ms-settings:yourinfo","profile picture"), new Link("Sign-in options","ms-settings:signinoptions","password pin fingerprint"), new Link("Privacy and security","ms-settings:privacy","permissions camera"),
-            new Link("Windows Update","ms-settings:windowsupdate","updates"), new Link("About this PC","ms-settings:about","specs name version") };
+            new Link("Wi-Fi","wifi","internet network"), new Link("Bluetooth and devices","bluetooth","headphones mouse controller printer"), new Link("Display","display","screen resolution scale brightness night light"),
+            new Link("Sound","sound","volume speaker microphone"), new Link("Power and battery","power","sleep"), new Link("Notifications","notifications","do not disturb"),
+            new Link("Wallpaper and themes","look","background colours lock screen"), new Link("Installed apps","apps","uninstall remove"), new Link("Default apps","apps","browser"),
+            new Link("Storage","storage","disk space clean"), new Link("Touchpad","mouse","gestures scroll"), new Link("Mouse","mouse","pointer speed"), new Link("Language and keyboard","time","typing"),
+            new Link("Date and time","time","clock time zone"), new Link("Your account","accounts","profile picture"), new Link("Sign-in options","accounts","password pin fingerprint"), new Link("Privacy and security","privacy","permissions camera"),
+            new Link("Windows Update","update","updates"), new Link("About this PC","about","specs name version") };
     }
 
     // Volume and brightness
@@ -69,11 +70,16 @@ namespace Remixer
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice { int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
         [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IVolume { int A(); int B(); int C(); int D(); int SetMasterVolumeLevelScalar(float v, ref Guid g); int E(); int GetMasterVolumeLevelScalar(out float v); int F(); int G(); int H(); int I(); int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid g); }
-        static IVolume Vol() { var e = (IEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))); IDevice d; e.GetDefaultAudioEndpoint(0, 1, out d); var id = typeof(IVolume).GUID; object o; d.Activate(ref id, 23, IntPtr.Zero, out o); return (IVolume)o; }
+        static IVolume Vol(int flow = 0) { var e = (IEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))); IDevice d; e.GetDefaultAudioEndpoint(flow, 1, out d); var id = typeof(IVolume).GUID; object o; d.Activate(ref id, 23, IntPtr.Zero, out o); return (IVolume)o; }
         public static double Volume
         {
             get { try { float v; Vol().GetMasterVolumeLevelScalar(out v); return v * 100; } catch { return -1; } }
             set { try { var g = Guid.Empty; var v = Vol(); v.SetMasterVolumeLevelScalar((float)(value / 100), ref g); if (value > 0) v.SetMute(false, ref g); } catch { } }
+        }
+        public static double Mic
+        {
+            get { try { float v; Vol(1).GetMasterVolumeLevelScalar(out v); return v * 100; } catch { return -1; } }
+            set { try { var g = Guid.Empty; Vol(1).SetMasterVolumeLevelScalar((float)(value / 100), ref g); } catch { } }
         }
         public static double Brightness
         {
@@ -90,7 +96,7 @@ namespace Remixer
         // A labelled slider that reads its value in the background. It hides itself if this PC doesn't have the control.
         public static FrameworkElement Slider(string name, Func<double> get, Action<double> set, double width)
         {
-            var d = new DockPanel { Margin = new Thickness(0, 6, 0, 6) }; var pct = Ui.T("", 13, Ui.Dim); pct.Width = 42; pct.TextAlignment = TextAlignment.Right; DockPanel.SetDock(pct, Dock.Right); d.Children.Add(pct); var l = Glyph.Row(new Border { Child = Glyph.Of(name == "Volume" ? "sound" : "sun", 19, Ui.Text), Margin = new Thickness(0, 0, 9, 0) }, name); ((TextBlock)l.Children[1]).Foreground = Ui.Text; ((TextBlock)l.Children[1]).FontSize = 14; l.Width = 112; l.VerticalAlignment = pct.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(l);
+            var d = new DockPanel { Margin = new Thickness(0, 6, 0, 6) }; var pct = Ui.T("", 13, Ui.Dim); pct.Width = 42; pct.TextAlignment = TextAlignment.Right; DockPanel.SetDock(pct, Dock.Right); d.Children.Add(pct); var l = Glyph.Row(new Border { Child = Glyph.Of(name == "Volume" ? "sound" : name == "Microphone" ? "mic" : name == "Pointer speed" ? "mouse" : name == "Key repeat" ? "keys" : "sun", 19, Ui.Text), Margin = new Thickness(0, 0, 9, 0) }, name); ((TextBlock)l.Children[1]).Foreground = Ui.Text; ((TextBlock)l.Children[1]).FontSize = 14; l.Width = name.Length > 10 ? 140 : 112; l.VerticalAlignment = pct.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(l);
             var s = new Slider { Minimum = 0, Maximum = 100, Width = width, Style = (Style)Application.Current.FindResource("Slide"), IsMoveToPointEnabled = true, IsEnabled = false }; AutomationProperties.SetName(s, name); d.Children.Add(s); bool ready = false, writing = false; double want = -1;
             s.ValueChanged += (o, e) => { pct.Text = Math.Round(s.Value) + "%"; if (!ready) return; want = s.Value; if (writing) return; writing = true; Task.Run(() => { while (want >= 0) { var v = want; want = -1; set(v); } writing = false; }); };
             Task.Run(get).ContinueWith(t => d.Dispatcher.BeginInvoke((Action)(() => { if (t.Result < 0) { d.Visibility = Visibility.Collapsed; return; } s.Value = t.Result; pct.Text = Math.Round(t.Result) + "%"; s.IsEnabled = ready = true; }))); return d;
@@ -119,9 +125,9 @@ namespace Remixer
         // No fade or slide: measured, that took seven times as long to be ready.
         void Enter()
         {
-            closing = false; Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
+            closing = false; Ui.Busy(); Opening(); Show(); Activate(); Native.ForceForeground(new WindowInteropHelper(this).Handle);
         }
-        public void Shut() { if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; if (Stays) { Hide(); Hidden(); } else Close(); }
+        public void Shut() { if (closing || !IsVisible) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; if (Stays) { Hide(); Hidden(); } else Close(); Ui.Rest(20); }
         public static void Toggle<T>(Func<T> make) where T : Pop
         {
             Pop p; if (open.TryGetValue(typeof(T), out p)) { p.Shut(); return; }
@@ -140,7 +146,7 @@ namespace Remixer
         static StartMenu one; public static StartMenu One { get { return one ?? (one = new StartMenu()); } }
         public static void Forget() { if (one == null) return; var o = one; one = null; o.Close(); }
         public static void Prepare() { Load(() => Application.Current.Dispatcher.BeginInvoke((Action)(() => { if (one != null) return; var w = One; w.ShowActivated = false; w.Left = w.Top = -20000; w.Show(); w.UpdateLayout(); w.Hide(); w.ShowActivated = true; }), DispatcherPriority.ApplicationIdle)); }
-        readonly TextBox box; readonly StackPanel body = new StackPanel(), home = new StackPanel(), often = new StackPanel(); readonly ScrollViewer scroll; Action first; string shownApps, shownOften;
+        public bool Adding; readonly TextBlock hint; readonly TextBox box; readonly StackPanel body = new StackPanel(), home = new StackPanel(), often = new StackPanel(); readonly ScrollViewer scroll; Action first; string shownApps, shownOften;
         public static void Load(Action after = null)
         {
             if ((DateTime.UtcNow - read).TotalSeconds < 60) return; read = DateTime.UtcNow;
@@ -156,13 +162,13 @@ namespace Remixer
         public StartMenu() : base(640, 620)
         {
             Stays = true; var d = new DockPanel(); Glass.Child = d;
-            var hint = Ui.T("Search apps and settings", 15, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(18, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center;
+            hint = Ui.T("", 15, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(18, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center;
             box = new TextBox { FontSize = 15, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(14, 10, 14, 10), VerticalContentAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(box, "Search apps and settings");
             var g = new Grid(); g.Children.Add(hint); g.Children.Add(box); var sb = new Border { Child = g, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Margin = new Thickness(0, 0, 0, 14) }; DockPanel.SetDock(sb, Dock.Top); d.Children.Add(sb);
             var foot = new DockPanel { Margin = new Thickness(4, 14, 0, 0), LastChildFill = false }; DockPanel.SetDock(foot, Dock.Bottom); d.Children.Add(foot);
             var who = Ui.T(Environment.UserName, 14, null, FontWeights.SemiBold); who.VerticalAlignment = VerticalAlignment.Center; foot.Children.Add(who);
             Button power = null; power = Pill("Power", () => { var m = new ContextMenu { PlacementTarget = power, Placement = System.Windows.Controls.Primitives.PlacementMode.Top }; Bars.PowerItems(m); m.IsOpen = true; }); power.Margin = new Thickness(0);
-            foreach (var b in new[] { power, Pill("Settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); }), Pill("Files", () => { Shut(); Bars.OpenFiles(); }) }) { DockPanel.SetDock(b, Dock.Right); foot.Children.Add(b); }
+            foreach (var b in new[] { power, Pill("Settings", () => { Shut(); SettingsWindow.Go("wifi"); }), Pill("Files", () => { Shut(); Bars.OpenFiles(); }) }) { DockPanel.SetDock(b, Dock.Right); foot.Children.Add(b); }
             d.Children.Add(scroll = new ScrollViewer { Content = home, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
             box.TextChanged += (s, e) => { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; Fill(); }; box.KeyDown += (s, e) => { if (e.Key == Key.Enter && first != null) first(); };
             Fill();
@@ -170,11 +176,12 @@ namespace Remixer
         protected override void Opening()
         {
             Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
-            Fill(); box.Focus(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
+            hint.Text = Adding ? "Choose an app to add to the Dock" : "Search apps and settings"; Fill(); box.Focus(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
         }
-        protected override void Hidden() { box.Text = ""; scroll.ScrollToTop(); }
+        protected override void Hidden() { Adding = false; box.Text = ""; scroll.ScrollToTop(); }
         void Launch(AppItem a)
         {
+            if (Adding) { DockBar.Add(a); Shut(); return; }
             Shut(); using (var k = Registry.CurrentUser.CreateSubKey(Used)) { var n = k.GetValue(a.Id); k.SetValue(a.Id, (n is int ? (int)n : 0) + 1); } Core.Open("explorer.exe", "shell:AppsFolder\\" + a.Id);
         }
         static readonly int Px = (int)Math.Round(40 * Ui.Scale);
@@ -182,7 +189,8 @@ namespace Remixer
         {
             var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.LowQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, Px, 4); // already the right size, so drawing it is cheap
             var s = new StackPanel { Width = 82 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
-            var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a); return b;
+            var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a);
+            b.MouseRightButtonUp += (o, e) => { var pin = Bars.Pinned(a.Name); var m = new ContextMenu { PlacementTarget = b }; m.Items.Add(Bars.Item("Open", () => { Adding = false; Launch(a); })); m.Items.Add(pin == null ? Bars.Item("Keep in Dock", () => DockBar.Add(a)) : Bars.Item("Remove from Dock", () => DockBar.Remove(pin))); m.IsOpen = true; e.Handled = true; }; return b;
         }
         void Section(StackPanel to, string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); to.Children.Add(h); var w = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; foreach (var a in l) w.Children.Add(Tile(a)); to.Children.Add(w); }
         void Fill()
@@ -204,8 +212,8 @@ namespace Remixer
             if (links.Count > 0)
             {
                 var h = Ui.T("Settings", 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); body.Children.Add(h);
-                foreach (var x in links) { var l = x; var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = l.Name, FontSize = 14, Margin = new Thickness(6, 2, 0, 2) }, HorizontalContentAlignment = HorizontalAlignment.Left }; b.Click += (s, e) => { Shut(); Core.Open(l.Uri); }; body.Children.Add(b); }
-                if (first == null) first = () => { Shut(); Core.Open(links[0].Uri); };
+                foreach (var x in links) { var l = x; var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = l.Name, FontSize = 14, Margin = new Thickness(6, 2, 0, 2) }, HorizontalContentAlignment = HorizontalAlignment.Left }; b.Click += (s, e) => { Shut(); l.Open(); }; body.Children.Add(b); }
+                if (first == null) first = () => { Shut(); links[0].Open(); };
             }
             if (first == null) body.Children.Add(Ui.T("No apps or settings match \u201c" + q + "\u201d.", 14, Ui.Dim));
         }
@@ -217,12 +225,12 @@ namespace Remixer
         {
             SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
             var u = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 8) }; s.Children.Add(u);
-            Big(u, "wifi", "Wi-Fi", "Networks", null, () => { Shut(); Core.Open("ms-availablenetworks:"); }); Big(u, "bluetooth", "Bluetooth", "Devices", null, () => { Shut(); Core.Open("ms-settings:bluetooth"); });
+            Big(u, "wifi", "Wi-Fi", "Networks", null, () => { Shut(); Toggle(() => new NetPop()); }); Big(u, "bluetooth", "Bluetooth", "Devices", null, () => { Shut(); SettingsWindow.Go("bluetooth"); });
             Big(u, "moon", "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
             Big(u, "bolt", "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
             Big(u, "crop", "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "lock", "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
             s.Children.Add(Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 150)); s.Children.Add(Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 150));
-            var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
+            var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); SettingsWindow.Go("wifi"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
         }
         void Big(Panel p, string icon, string name, string sub, Func<bool> on, Action a)
         {

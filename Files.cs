@@ -59,7 +59,7 @@ namespace Remixer
             view.PreviewMouseRightButtonDown += (s, e) => { var c = Hit(e.OriginalSource); if (c == null) view.UnselectAll(); else if (!c.IsSelected) { view.UnselectAll(); c.IsSelected = true; } }; view.MouseRightButtonUp += (s, e) => Menu();
             DragOut(); DropInto(view, e => { var c = Hit(e.OriginalSource); var i = c == null ? null : c.DataContext as Item; return i != null && i.Dir ? i.Path : deep || here == Pc ? null : here; });
             PreviewKeyDown += Keys; PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) Step(back, forward); else if (e.ChangedButton == MouseButton.XButton2) Step(forward, back); };
-            StateChanged += (s, e) => { if (WindowState == WindowState.Minimized) Ui.Rest(1); }; Activated += (s, e) => { if (here != null) Read(false); }; changed.Tick += (s, e) => { changed.Stop(); Read(false); }; Closed += (s, e) => { if (watch != null) watch.Dispose(); };
+            Activated += (s, e) => { if (here != null) Read(false); }; changed.Tick += (s, e) => { changed.Stop(); Read(false); }; Closed += (s, e) => { if (watch != null) watch.Dispose(); };
             try { start = string.IsNullOrEmpty(start) ? null : IOPath.GetFullPath(start); } catch { start = null; } Go(start != null && Directory.Exists(start) ? start : u);
         }
 
@@ -380,7 +380,7 @@ namespace Remixer
             w.WindowStyle = WindowStyle.None; w.Background = Ui.Bg; w.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); w.UseLayoutRounding = true;
             System.Windows.Shell.WindowChrome.SetWindowChrome(w, new System.Windows.Shell.WindowChrome { CaptionHeight = 32, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0) }); w.SourceInitialized += (s, e) => Native.RoundCorners(new WindowInteropHelper(w).Handle);
             var root = new Grid(); root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(sideWidth) }); root.ColumnDefinitions.Add(new ColumnDefinition()); side = new StackPanel(); root.Children.Add(new Border { Background = Ui.Side, Padding = new Thickness(10, 26, 10, 10), Child = new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } });
-            main = new Grid(); Grid.SetColumn(main, 1); root.Children.Add(main); var c = Caps(w, root); Grid.SetColumn(c, 1); root.Children.Add(c); w.Content = root;
+            Ui.Idle(w); main = new Grid(); Grid.SetColumn(main, 1); root.Children.Add(main); var c = Caps(w, root); Grid.SetColumn(c, 1); root.Children.Add(c); w.Content = root;
         }
         public static StackPanel Caps(Window w, FrameworkElement root)
         {

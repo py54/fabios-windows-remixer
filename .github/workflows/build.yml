@@ -6,13 +6,13 @@ on:
 permissions:
   contents: write
 jobs:
-  # Two halves of the tests side by side, each on its own Windows.
+  # The parts of the tests side by side, each on its own Windows.
   test:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [app, files]
+        part: [app, files, settings]
     steps:
       - uses: actions/checkout@v4
       - name: Build

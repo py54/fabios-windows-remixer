@@ -24,6 +24,8 @@ namespace Remixer
         public static double DockHeight { get { return dock == null ? 80 : dock.PixelHeight / dock.Scale; } }
         public static string TimeFormat { get { return Opt.Is("clock", "24 hour") ? "HH:mm" : "h:mm tt"; } }
         public static void OpenStart() { if (Opt.Is("start", "Custom")) Pop.Toggle(() => StartMenu.One); else Native.WinKey('\0'); }
+        public static void AddApp() { StartMenu.One.Adding = true; Pop.Toggle(() => StartMenu.One); }
+        public static DockItem Pinned(string name) { return dock.Pinned(name); }
         public static void OpenQuick() { Pop.Toggle(() => new QuickPanel()); }
         public static void OpenCalendar() { Pop.Toggle(() => new CalendarPop()); }
         public static void OpenFiles() { if (Opt.Is("files", "Custom")) Core.Open(Core.Exe, "--files"); else Core.Open("explorer.exe"); }
@@ -53,7 +55,7 @@ namespace Remixer
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
             Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp();
-            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare();
+            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
             // The Dock keeps the app up to date by itself, but never in the middle of a game or while the main window is open.
             var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => SelfUpdate(app)); }; upd.Start();
@@ -77,7 +79,7 @@ namespace Remixer
             // A maximised window with a title bar can also reach past every edge, but that is not full screen.
             bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
-            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
             if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
             if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
             Native.POINT p; Native.GetCursorPos(out p);
@@ -136,7 +138,7 @@ namespace Remixer
             logo.Click += (s, e) =>
             {
                 var m = new ContextMenu();
-                m.Items.Add(Bars.Item("About this PC", () => Core.Open("ms-settings:about"))); m.Items.Add(Bars.Item("Settings\u2026", () => Core.Open(Core.Exe, "--page=5"))); m.Items.Add(Bars.Item("Open Windows Remixer", () => Core.Open(Core.Exe)));
+                m.Items.Add(Bars.Item("About this PC", () => SettingsWindow.Go("about"))); m.Items.Add(Bars.Item("Settings\u2026", () => SettingsWindow.Go("wifi"))); m.Items.Add(Bars.Item("Open Windows Remixer", () => Core.Open(Core.Exe)));
                 m.Items.Add(new Separator()); m.Items.Add(Bars.Item("Force quit\u2026", () => Core.Open("taskmgr.exe")));
                 m.Items.Add(new Separator()); Bars.PowerItems(m);
                 Popup(m, logo);
@@ -216,7 +218,7 @@ namespace Remixer
         void Menu(ContextMenu m, FrameworkElement at) { MenuOpen = true; m.Closed += (s, e) => MenuOpen = false; m.Placement = System.Windows.Controls.Primitives.PlacementMode.Top; Popup(m, at); }
         void Common(ContextMenu m)
         {
-            m.Items.Add(Bars.Item(Bars.ShowTaskbar ? "Hide Windows taskbar" : "Show Windows taskbar", () => Bars.SetTaskbar(!Bars.ShowTaskbar)));
+            m.Items.Add(Bars.Item("Add an app\u2026", Bars.AddApp)); m.Items.Add(Bars.Item(Bars.ShowTaskbar ? "Hide Windows taskbar" : "Show Windows taskbar", () => Bars.SetTaskbar(!Bars.ShowTaskbar)));
             m.Items.Add(Bars.Item("Change the style\u2026", () => Core.Open(Core.Exe, "--page=4"))); m.Items.Add(Bars.Item("Turn off glass desktop", Bars.TurnOff));
         }
 
@@ -241,13 +243,26 @@ namespace Remixer
         }
 
         static string PinDir { get { return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"); } }
+        // 1 = kept in the Dock, 0 = pinned in Windows but taken out of the Dock. The Windows pin itself stays.
         static void Keep(string p) { using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) k.SetValue(p, 1); }
-        static void Unkeep(string p) { using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) k.DeleteValue(p, false); }
+        public static void Remove(DockItem i) { using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) if (i.Custom) k.DeleteValue(i.Launch, false); else k.SetValue(i.Launch, 0); }
+        public DockItem Pinned(string name) { return items.FirstOrDefault(i => i.Pinned && i.Launch != null && string.Equals(i.Name, name, StringComparison.CurrentCultureIgnoreCase)); }
+        const string Store = "shell:AppsFolder\\";
+        // Its shortcut if it has one (that knows how to start it), otherwise the app itself.
+        public static void Add(AppItem a)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) { var win = IOPath.Combine(PinDir, a.Name + ".lnk"); if (k.GetValue(win) != null && File.Exists(win)) { k.DeleteValue(win, false); return; } }
+            foreach (var d in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms }) try { var f = Directory.GetFiles(Environment.GetFolderPath(d), "*.lnk", SearchOption.AllDirectories).FirstOrDefault(x => string.Equals(IOPath.GetFileNameWithoutExtension(x), a.Name, StringComparison.CurrentCultureIgnoreCase)); if (f != null) { Keep(f); return; } } catch { }
+            using (var k = Registry.CurrentUser.CreateSubKey(DockKey + "\\Names")) k.SetValue(a.Id, a.Name); Keep(Store + a.Id);
+        }
+        // Microsoft.WindowsCalculator_8wekyb3d8bbwe!App runs from ...\WindowsApps\Microsoft.WindowsCalculator_11.0_x64__8wekyb3d8bbwe
+        static bool SameStoreApp(DockItem i, string path) { if (!i.Launch.StartsWith(Store)) return false; var id = i.Launch.Substring(Store.Length).Split('!')[0]; int u = id.LastIndexOf('_'); return u > 0 && path.IndexOf("\\" + id.Substring(0, u) + "_", StringComparison.OrdinalIgnoreCase) >= 0 && path.IndexOf("__" + id.Substring(u + 1) + "\\", StringComparison.OrdinalIgnoreCase) >= 0; }
 
         readonly Dictionary<string, DockItem> cache = new Dictionary<string, DockItem>();
         DockItem FromFile(string path, bool custom)
         {
             DockItem i; if (cache.TryGetValue(path, out i)) { i.Custom = custom; return i; }
+            if (path.StartsWith(Store)) { var id = path.Substring(Store.Length); return cache[path] = Make(new DockItem { Name = Core.Read(Registry.CurrentUser, DockKey + "\\Names", id) as string ?? id, Launch = path, Match = "store:" + id, Pinned = true, Custom = true }, Native.IconOf(path)); }
             string target = path, args = "", icon = "";
             if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) try
                 {
@@ -277,17 +292,18 @@ namespace Remixer
             i.Cell.MouseRightButtonUp += (o, e) =>
             {
                 var m = new ContextMenu();
-                if (i.Launch != null) m.Items.Add(Bars.Item(i.Windows.Count > 0 ? "Open another" : "Open", () => Core.Open(i.Launch)));
+                if (i.Launch != null) m.Items.Add(Bars.Item(i.Windows.Count > 0 ? "Open another" : "Open", () => Start(i)));
                 if (i.Launch != null && !i.Pinned) m.Items.Add(Bars.Item("Keep in Dock", () => Keep(i.Launch)));
-                if (i.Custom) m.Items.Add(Bars.Item("Remove from Dock", () => Unkeep(i.Launch)));
+                if (i.Pinned && i.Launch != null) m.Items.Add(Bars.Item("Remove from Dock", () => Remove(i)));
                 if (i.Windows.Count > 0) m.Items.Add(Bars.Item("Quit", () => { foreach (var h in i.Windows) Native.PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }));
                 if (m.Items.Count > 0) m.Items.Add(new Separator()); Common(m); Menu(m, i.Cell); e.Handled = true;
             };
             return i;
         }
+        static void Start(DockItem i) { if (i.Launch.StartsWith(Store)) Core.Open("explorer.exe", i.Launch); else Core.Open(i.Launch); }
         void Activate(DockItem i)
         {
-            if (i.Windows.Count == 0) { if (i == files) Bars.OpenFiles(); else Core.Open(i.Launch); return; }
+            if (i.Windows.Count == 0) { if (i == files) Bars.OpenFiles(); else Start(i); return; }
             int at = i.Windows.IndexOf(Native.GetForegroundWindow()); var h = i.Windows[(at + 1) % i.Windows.Count];
             if (Native.IsIconic(h)) Native.ShowWindow(h, 9); Native.SetForegroundWindow(h);
         }
@@ -320,14 +336,16 @@ namespace Remixer
         public void Refresh()
         {
             var pins = new List<DockItem> { Start() }; bool own = Opt.Is("files", "Custom"); if (own) pins.Add(FilesItem());
-            try { if (Directory.Exists(PinDir)) foreach (var f in new DirectoryInfo(PinDir).GetFiles("*.lnk").OrderBy(f => f.CreationTimeUtc)) { var i = FromFile(f.FullName, false); if (!(own && i.Match == "explorer.exe")) pins.Add(i); } } catch { }
-            using (var k = Registry.CurrentUser.OpenSubKey(DockKey)) if (k != null) foreach (var n in k.GetValueNames()) if (File.Exists(n) || Directory.Exists(n)) pins.Add(FromFile(n, true));
+            var kept = new List<string>(); var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase); using (var k = Registry.CurrentUser.OpenSubKey(DockKey)) if (k != null) foreach (var n in k.GetValueNames()) if (Core.Same(k.GetValue(n), 0)) gone.Add(n); else kept.Add(n);
+            try { if (Directory.Exists(PinDir)) foreach (var f in new DirectoryInfo(PinDir).GetFiles("*.lnk").Where(f => !gone.Contains(f.FullName)).OrderBy(f => f.CreationTimeUtc)) { var i = FromFile(f.FullName, false); if (!(own && i.Match == "explorer.exe")) pins.Add(i); } } catch { }
+            foreach (var n in kept) if (n.StartsWith(Store) || File.Exists(n) || Directory.Exists(n)) pins.Add(FromFile(n, true));
             foreach (var p in pins) p.Windows.Clear();
             var run = new List<DockItem>();
             foreach (var w in Native.AppWindows())
             {
                 var path = Native.PathOf(w.Pid); if (path == null) continue; var file = IOPath.GetFileName(path).ToLowerInvariant(); if (own && w.Title.StartsWith("Files - ") && path.Equals(Core.Exe, StringComparison.OrdinalIgnoreCase)) file = "files:";
-                if (file == "applicationframehost.exe" || file == "textinputhost.exe") continue; // Store apps open from Start
+                if (file == "textinputhost.exe") continue; var app = file == "applicationframehost.exe" ? pins.FirstOrDefault(p => p.Launch != null && p.Launch.StartsWith(Store) && w.Title.EndsWith(p.Name, StringComparison.CurrentCultureIgnoreCase)) : pins.FirstOrDefault(p => p.Launch != null && SameStoreApp(p, path));
+                if (app != null) { app.Windows.Add(w.Hwnd); continue; } if (file == "applicationframehost.exe") continue; // Store apps show up here once they are added
                 var i = pins.FirstOrDefault(p => p.Match == file) ?? run.FirstOrDefault(p => p.Match == file);
                 if (i == null) { var key = "run:" + path; if (!cache.TryGetValue(key, out i)) i = cache[key] = Make(new DockItem { Name = MenuBar.NameOf(path, w.Hwnd), Launch = path, Match = file }, Native.IconOf(path)); i.Windows.Clear(); run.Add(i); }
                 i.Windows.Add(w.Hwnd);

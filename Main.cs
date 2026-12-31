@@ -39,6 +39,13 @@ namespace Remixer
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
 
+            if (args.Length > 0 && args[0].StartsWith("--settings"))
+            {
+                var key = args[0].Contains("=") ? args[0].Substring(args[0].IndexOf('=') + 1) : "wifi"; var w = Native.FindWindow(null, SettingsWindow.Name2);
+                if (w != IntPtr.Zero) { if (Native.IsIconic(w)) Native.ShowWindow(w, 9); Native.PostMessage(w, Native.RegisterWindowMessage(SettingsWindow.Message), (IntPtr)SettingsWindow.IndexOf(key), IntPtr.Zero); Native.SetForegroundWindow(w); return 0; }
+                app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Settings"); }; return app.Run(new SettingsWindow(key));
+            }
+
             bool first; var m = new Mutex(true, "FabiosWindowsRemixerMain", out first);
             if (!first && args.Contains("--updated")) { try { first = m.WaitOne(8000); } catch (AbandonedMutexException) { first = true; } }
             if (!first) { var h = Native.FindWindow(null, Core.AppName); if (h != IntPtr.Zero) { if (Native.IsIconic(h)) Native.ShowWindow(h, 9); int pg; if (args.Length > 0 && args[0].StartsWith("--page=") && int.TryParse(args[0].Substring(7), out pg)) Native.PostMessage(h, Native.RegisterWindowMessage("FabiosWindowsRemixerPage"), (IntPtr)pg, IntPtr.Zero); Native.SetForegroundWindow(h); } return 0; }
@@ -92,13 +99,16 @@ namespace Remixer
         public static readonly double Scale = ScreenScale();
         static double ScreenScale() { using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96.0; }
 
-        // Hands memory back when a window is put away or a game starts. Never while something is in use: getting it back is what made clicks lag.
+        // Hands memory back when nothing of the app is in use. What comes back is still in RAM, so the next click costs a few milliseconds.
         static DispatcherTimer rest;
         public static void Rest(double seconds)
         {
             if (rest == null) { rest = new DispatcherTimer(DispatcherPriority.ApplicationIdle); rest.Tick += (s, e) => { rest.Stop(); Native.Trim(); }; }
             rest.Stop(); rest.Interval = TimeSpan.FromSeconds(seconds); rest.Start();
         }
+        public static void Busy() { if (rest != null) rest.Stop(); }
+        // A window that isn't in front gives its memory back after ten seconds.
+        public static void Idle(Window w) { w.Deactivated += (s, e) => Rest(10); w.Activated += (s, e) => Busy(); }
 
         public static TextBlock T(string s, double size, Brush c = null, FontWeight? w = null)
         {
@@ -120,7 +130,7 @@ namespace Remixer
  <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/><Setter TargetName='b' Property='BorderBrush' Value='@Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Part' TargetType='RepeatButton'><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'><Border Height='8' CornerRadius='4' Background='{TemplateBinding Background}'/></Border></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Slide' TargetType='Slider'><Setter Property='Height' Value='26'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Slider'><Track x:Name='PART_Track'><Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource Part}' Background='@Accent' Command='Slider.DecreaseLarge'/></Track.DecreaseRepeatButton><Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource Part}' Background='@Track' Command='Slider.IncreaseLarge'/></Track.IncreaseRepeatButton><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Ellipse Width='20' Height='20' Fill='White' Stroke='@Track' StrokeThickness='1'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>
-<Style TargetType='ContextMenu'><Setter Property='HasDropShadow' Value='True'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ContextMenu'><Border Background='@Solid' BorderBrush='@Track' BorderThickness='1' CornerRadius='12' Padding='5'><StackPanel IsItemsHost='True'/></Border></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType='ContextMenu'><Setter Property='HasDropShadow' Value='True'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ContextMenu'><Border Background='@Solid' BorderBrush='@Track' BorderThickness='1' CornerRadius='12' Padding='5'><ScrollViewer MaxHeight='480' VerticalScrollBarVisibility='Auto' Focusable='False'><StackPanel IsItemsHost='True'/></ScrollViewer></Border></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='MenuItem'><Setter Property='Foreground' Value='@Text'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='MenuItem'><Border x:Name='b' CornerRadius='8' Padding='12,6,24,6' Background='Transparent'><ContentPresenter ContentSource='Header'/></Border><ControlTemplate.Triggers><Trigger Property='IsHighlighted' Value='True'><Setter TargetName='b' Property='Background' Value='@Accent'/><Setter Property='Foreground' Value='@AText'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Bar' TargetType='Button'><Setter Property='Foreground' Value='@Text'/><Setter Property='FontSize' Value='13'/><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' CornerRadius='5' Padding='9,0' Margin='1,3' Background='Transparent'><ContentPresenter VerticalAlignment='Center'/></Border>
  <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='#22808080'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -182,7 +192,7 @@ namespace Remixer
             Grid.SetColumn(caps, 1); root.Children.Add(caps); shell.Children.Add(root); Content = shell;
             Updater.Info found = null; Loaded += (s, e) => { if (!checkedOnce) Task.Run(() => found = Updater.Check()).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (found == null) version.Text += Updater.Failed ? "\nCouldn\u2019t check for updates" : "\nUp to date"; else if (busy) version.Text += "\nUpdate ready. Reopen the app to get it."; else GetUpdate(found); }))); };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; timer.Tick += (s, e) => { if (WindowState != WindowState.Minimized && stats.IsVisible) Tick(); }; timer.Start(); Tick();
-            StateChanged += (s, e) => { if (WindowState == WindowState.Minimized) Ui.Rest(1); };
+            Ui.Idle(this);
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;
         }
         TextBlock memNote; readonly TextBlock version; readonly Grid shell = new Grid();
@@ -226,18 +236,8 @@ namespace Remixer
             go.Content = button; go.Visibility = button == null ? Visibility.Collapsed : Visibility.Visible;
             list.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
         }
-        StackPanel Group()
-        {
-            var s = new StackPanel(); list.Children.Add(new Border { Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Child = s, Margin = new Thickness(0, 0, 0, 16) }); return s;
-        }
-        void Row(StackPanel g, string t, string d, params FrameworkElement[] right)
-        {
-            if (g.Children.Count > 0) g.Children.Add(new Border { Height = 1, Background = Ui.Track, Opacity = 0.35, Margin = new Thickness(18, 0, 18, 0) });
-            var dp = new DockPanel { Margin = new Thickness(18, 11, 14, 11), MinHeight = 32 };
-            foreach (var r in right.Where(x => x != null).Reverse()) { r.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(r, Dock.Right); dp.Children.Add(r); }
-            var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; s.Children.Add(Ui.T(t, 14, null, FontWeights.SemiBold)); if (!string.IsNullOrEmpty(d)) { var dt = Ui.T(d, 13, Ui.Dim); dt.Margin = new Thickness(0, 1, 0, 0); s.Children.Add(dt); }
-            dp.Children.Add(s); g.Children.Add(dp);
-        }
+        StackPanel Group() { return Kit.Group(list); }
+        void Row(StackPanel g, string t, string d, params FrameworkElement[] right) { Kit.Row(g, t, d, right); }
         new TextBlock Tag(string s) { var t = Ui.T(s, 13, Ui.Dim); t.Margin = new Thickness(14, 0, 10, 0); return t; }
 
         async void Work(string doing, Func<string> job, string done, Action after = null)
@@ -332,7 +332,7 @@ namespace Remixer
             var gone = Core.RemovedBloat().Where(r => apps.All(a => a.Id != r.Key)).ToList(); if (gone.Count == 0) return; Title2("Removed"); g = Group();
             foreach (var x in gone) { var r = x; Row(g, r.Value, null, Act("Get it back", "Get back " + r.Value, () => { Core.ForgetBloat(r.Key); Core.Open("ms-windows-store://search/?query=" + Uri.EscapeDataString(r.Value)); })); }
         }
-        Button Act(string text, string name, Action a) { var b = new Button { Style = (Style)FindResource("Small"), Content = text, Margin = new Thickness(12, 0, 0, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b; }
+        Button Act(string text, string name, Action a) { return Kit.Small(text, name, a); }
         void UninstallRow()
         {
             var b = new Button { Style = (Style)FindResource("Small"), Content = "Uninstall" }; AutomationProperties.SetName(b, "Uninstall");
@@ -360,10 +360,10 @@ namespace Remixer
             }
             else if (p == 5)
             {
-                Head("PC settings", "The everyday ones are here. The rest open the right Windows page.", false, null); var g = Group(); Row(g, "Sound and screen", null); g.Children.Clear();
+                Head("PC settings", "The everyday ones are here. The rest is in Settings, also in the top bar menu.", false, null); var g = Group(); Row(g, "Sound and screen", null); g.Children.Clear();
                 foreach (var x in new[] { Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 340), Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 340) }) { x.Margin = new Thickness(18, 10, 18, 10); g.Children.Add(x); }
                 var tag = Tag(""); Row(g, "Dark mode", "For Windows and your apps.", tag, Switch("Dark mode", () => Hardware.DarkMode, tag, on => on ? "On" : "Off", want => { Hardware.DarkMode = want; Core.ReloadBars(); return null; }, want => want ? "Dark mode is on." : "Dark mode is off."));
-                g = Group(); foreach (var x in Link.All) { var l = x; var b = new Button { Style = (Style)FindResource("Small"), Content = "Open" }; AutomationProperties.SetName(b, "Open " + l.Name); b.Click += (s, e) => Core.Open(l.Uri); Row(g, l.Name, null, b); }
+                g = Group(); foreach (var x in Link.All) { var l = x; var b = new Button { Style = (Style)FindResource("Small"), Content = "Open" }; AutomationProperties.SetName(b, "Open " + l.Name); b.Click += (s, e) => l.Open(); Row(g, l.Name, null, b); }
             }
             else if (p == 1)
             {
