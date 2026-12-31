@@ -1,0 +1,36 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: powershell
+        run: ./build.ps1
+      - name: Try it on real Windows
+        id: try
+        shell: powershell
+        timeout-minutes: 8
+        run: ./test.ps1 *>&1 | Tee-Object result.txt; exit $LASTEXITCODE
+      - name: Save the pictures
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p shots; cp result.txt shots/ || true; cd shots; git init -q -b ci-shots; git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures from the last run"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
+      - name: Release if the version is new
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/.*AssemblyFileVersion("\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' Core.cs)
+          gh release view "v$v" >/dev/null 2>&1 && { echo "v$v is already out"; exit 0; }
+          printf '%s %s' "$v" "$(sha256sum FabiosWindowsRemixer.exe | cut -d' ' -f1)" > latest.txt
+          gh release create "v$v" FabiosWindowsRemixer.exe latest.txt --title "$v" --notes "The app installs this by itself the next time you open it."

@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using IOPath = System.IO.Path;
+
+namespace Remixer
+{
+    // The Dock and menu bar live in their own small process, so closing the main window frees its memory.
+    public static class Bars
+    {
+        static MenuBar bar; static DockBar dock; static int tick; static bool full; public static bool ShowTaskbar; static KeyHook keys; static Native.WinEvent watch; static IntPtr watched;
+        public static double DockHeight { get { return dock == null ? 80 : dock.PixelHeight / dock.Scale; } }
+        public static string TimeFormat { get { return Opt.Is("clock", "24 hour") ? "HH:mm" : "h:mm tt"; } }
+        public static void OpenStart() { if (Opt.Is("start", "Custom")) Pop.Toggle(() => new StartMenu()); else Native.WinKey('\0'); }
+        public static void OpenQuick() { Pop.Toggle(() => new QuickPanel()); }
+        public static void OpenCalendar() { Pop.Toggle(() => new CalendarPop()); }
+        public static void OpenFiles() { if (Opt.Is("files", "Custom")) Core.Open(Core.Exe, "--files"); else Core.Open("explorer.exe"); }
+        public static void PowerItems(ContextMenu m)
+        {
+            m.Items.Add(Item("Lock", () => Native.LockWorkStation())); m.Items.Add(Item("Sleep", () => Native.SetSuspendState(false, false, false)));
+            m.Items.Add(Item("Restart\u2026", () => { if (Confirm("Restart now? Save your work first.")) Core.Run("shutdown.exe", "/r /t 0"); })); m.Items.Add(Item("Shut down\u2026", () => { if (Confirm("Shut down now? Save your work first.")) Core.Run("shutdown.exe", "/s /t 0"); }));
+        }
+        static void Build()
+        {
+            if (bar != null) { Native.ReleaseTop(bar.Handle); bar.Close(); dock.Close(); }
+            full = false; bar = new MenuBar(); dock = new DockBar(); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
+        }
+        // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
+        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
+
+        public static int Run(Application app)
+        {
+            bool first; var m = new Mutex(true, Core.BarsMutex, out first); if (!first) return 0;
+            var stop = new EventWaitHandle(false, EventResetMode.ManualReset, Core.BarsStop); stop.Reset();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
+            var reload = new EventWaitHandle(false, EventResetMode.AutoReset, Core.BarsReload);
+            ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Ui.Init(app); Build(); tick = 0; })), null, -1, false);
+            app.Exit += (s, e) => { keys.Set(false); Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Core.RestoreTaskbar();
+            app.DispatcherUnhandledException += (s, e) => e.Handled = true;
+            Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar();
+            Watch(); Build(); keys = new KeyHook(app.Dispatcher); keys.Set(true); StartMenu.Load();
+            SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); }));
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
+            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); return 0;
+        }
+
+        static void Tick()
+        {
+            var fg = Native.GetForegroundWindow(); var cls = Native.ClassOf(fg); int w = Native.GetSystemMetrics(0), h = Native.GetSystemMetrics(1);
+            var r = Rect(fg); bool desk = cls == "Progman" || cls == "WorkerW" || cls == "" || fg == bar.Handle || fg == dock.Handle;
+            bool nowFull = !desk && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
+            if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) { bar.Hide(); dock.Hide(); } else { if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); } }
+            if (full) return; if (!ShowTaskbar) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
+            Native.POINT p; Native.GetCursorPos(out p);
+            // Move out of the way when the front window covers the Dock. The bottom edge brings it back.
+            bool covered = !desk && !Native.IsIconic(fg) && cls != "Windows.UI.Core.CoreWindow" && r.B > h - dock.PixelHeight && r.R > w / 2 - dock.PixelWidth / 2 && r.L < w / 2 + dock.PixelWidth / 2;
+            var tuck = Opt.Get("tuck"); if (tuck == "Never") covered = false; else if (tuck == "Always") covered = true;
+            dock.Slide(!covered || (p.Y >= h - 3 && p.X >= 0 && p.X < w && !ShowTaskbar) || dock.IsMouseOver || dock.MenuOpen);
+            if (tick++ % 7 != 0) return;
+            Watch();
+            bar.Refresh(fg, desk); dock.Refresh();
+        }
+        static Native.RECT Rect(IntPtr h) { Native.RECT r; Native.GetWindowRect(h, out r); return r; }
+
+        public static void SetTaskbar(bool show) { ShowTaskbar = show; if (show) Core.RestoreTaskbar(); else Core.HideTaskbar(); }
+        public static void TurnOff()
+        {
+            try { Core.SetBarsAutostart(false); Registry.CurrentUser.DeleteSubKeyTree(Core.AppKey + "\\Backup\\bars", false); } catch { }
+            Application.Current.Shutdown();
+        }
+
+        public static MenuItem Item(string t, Action a) { var i = new MenuItem { Header = t }; i.Click += (s, e) => a(); return i; }
+        public static bool Confirm(string t) { return MessageBox.Show(t, Core.AppName, MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK; }
+    }
+
+    public class BarWindow : Window
+    {
+        public IntPtr Handle; public double Scale = 1;
+        public BarWindow()
+        {
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; UseLayoutRounding = true;
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); Title = GetType().Name;
+            SourceInitialized += (s, e) =>
+            {
+                Handle = new WindowInteropHelper(this).Handle; Scale = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+                Native.SetWindowLong(Handle, -20, Native.GetWindowLong(Handle, -20) | 0x08000000 | 0x80); Place();
+                uint created = Native.RegisterWindowMessage("TaskbarCreated");
+                HwndSource.FromHwnd(Handle).AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == created) Place(); return IntPtr.Zero; });
+            };
+        }
+        public virtual void Place() { }
+        public void Raise() { Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }
+        protected void Popup(ContextMenu m, FrameworkElement at)
+        {
+            m.PlacementTarget = at; m.FontFamily = FontFamily; m.FontSize = 13; Native.SetForegroundWindow(Handle); m.IsOpen = true;
+        }
+    }
+
+    public class MenuBar : BarWindow
+    {
+        readonly TextBlock app, clock, batt; readonly Rectangle fill;
+        public MenuBar()
+        {
+            Height = 28; Background = Ui.Pick("#F2F4F9", "#1D2029");
+            var d = new DockPanel { Margin = new Thickness(6, 0, 6, 0) }; Content = d;
+            var logo = B(new Image { Source = Ui.Logo, Width = 18, Height = 18 }, Dock.Left, "Menu"); RenderOptions.SetBitmapScalingMode((Image)logo.Content, BitmapScalingMode.HighQuality); d.Children.Add(logo);
+            logo.Click += (s, e) =>
+            {
+                var m = new ContextMenu();
+                m.Items.Add(Bars.Item("About this PC", () => Core.Open("ms-settings:about"))); m.Items.Add(Bars.Item("Settings\u2026", () => Core.Open(Core.Exe, "--page=5"))); m.Items.Add(Bars.Item("Open Windows Remixer", () => Core.Open(Core.Exe)));
+                m.Items.Add(new Separator()); m.Items.Add(Bars.Item("Force quit\u2026", () => Core.Open("taskmgr.exe")));
+                m.Items.Add(new Separator()); Bars.PowerItems(m);
+                Popup(m, logo);
+            };
+            app = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Ui.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 420, TextTrimming = TextTrimming.CharacterEllipsis };
+            var c = B(clock = new TextBlock(), Dock.Right, "Calendar and notifications"); c.Click += (s, e) => Bars.OpenCalendar(); d.Children.Add(c);
+            var q = new StackPanel { Orientation = Orientation.Horizontal };
+            q.Children.Add(batt = new TextBlock { Margin = new Thickness(0, 0, 6, 0) });
+            var g = new Grid { Width = 25, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+            g.Children.Add(new Border { BorderBrush = Ui.Dim, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 3, 0) });
+            g.Children.Add(new Rectangle { Width = 2, Height = 5, Fill = Ui.Dim, HorizontalAlignment = HorizontalAlignment.Right });
+            g.Children.Add(fill = new Rectangle { Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Ui.Text, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) }); q.Children.Add(g);
+            var qb = B(q, Dock.Right, "Wi-Fi, sound and battery"); qb.Click += (s, e) => Bars.OpenQuick(); d.Children.Add(qb);
+            var sb = B(new TextBlock { Text = "Search" }, Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
+            d.Children.Add(app);
+        }
+        Button B(object content, Dock side, string tip) { var b = new Button { Style = (Style)FindResource("Bar"), Content = content, ToolTip = tip }; System.Windows.Automation.AutomationProperties.SetName(b, tip); DockPanel.SetDock(b, side); return b; }
+        public override void Place() { Left = 0; Top = 0; Width = SystemParameters.PrimaryScreenWidth; Native.ReserveTop(Handle, (int)Math.Round(28 * Scale)); Raise(); }
+        public void Refresh(IntPtr fg, bool desk)
+        {
+            clock.Text = DateTime.Now.ToString("ddd MMM d   " + Bars.TimeFormat);
+            if (!desk || app.Text == "") { int pid; Native.GetWindowThreadProcessId(fg, out pid); var p = desk ? null : Native.PathOf(pid); app.Text = p == null ? "Desktop" : NameOf(p, fg); }
+            else if (fg != Handle) app.Text = "Desktop";
+            var s = System.Windows.Forms.SystemInformation.PowerStatus; double v = s.BatteryLifePercent;
+            bool on = s.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+            batt.Text = v > 1 ? "" : Math.Round(v * 100) + "%" + (on ? " charging" : ""); fill.Width = v > 1 ? 0 : 18 * v; fill.Fill = v < 0.2 && !on ? Brushes.IndianRed : Ui.Text;
+        }
+        static readonly Dictionary<string, string> names = new Dictionary<string, string>();
+        public static string NameOf(string path, IntPtr hwnd)
+        {
+            if (path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)) return Native.TitleOf(hwnd);
+            string n; if (names.TryGetValue(path, out n)) return n;
+            try { n = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription; } catch { }
+            return names[path] = string.IsNullOrWhiteSpace(n) ? IOPath.GetFileNameWithoutExtension(path) : n.Trim();
+        }
+    }
+
+    public class DockItem
+    {
+        public string Name, Launch, Match; public bool Pinned, Custom; public Action Click;
+        public FrameworkElement Icon; public Ellipse Dot; public Grid Cell; public double Size = 1, Target = 1;
+        public List<IntPtr> Windows = new List<IntPtr>();
+    }
+
+    public class DockBar : BarWindow
+    {
+        readonly double Unit = Opt.Is("dock", "Small") ? 36 : Opt.Is("dock", "Large") ? 58 : 46, Grow = Opt.Is("grow", "Off") ? 0 : Opt.Is("grow", "Lots") ? 0.9 : 0.5; const double Gap = 8; const string DockKey = Core.AppKey + "\\Dock";
+        readonly StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+        readonly Border shelf, label; readonly TextBlock labelText; readonly TranslateTransform slide = new TranslateTransform(); readonly Canvas over = new Canvas { IsHitTestVisible = false };
+        readonly List<DockItem> items = new List<DockItem>(); Rectangle sep; string sig; bool shown = true, moving; double mouse = -1; public bool MenuOpen; DockItem hot;
+        public double PixelWidth { get { return shelf.ActualWidth * Scale; } } public double PixelHeight { get { return (Unit + 28) * Scale; } }
+
+        public DockBar()
+        {
+            AllowsTransparency = true; Background = Brushes.Transparent; Height = 190; AllowDrop = true;
+            var plate = new Border { CornerRadius = new CornerRadius(24), Background = new LinearGradientBrush(((SolidColorBrush)Ui.Pick("#D9FFFFFF", "#D93A4052")).Color, ((SolidColorBrush)Ui.Pick("#BFDDE6F4", "#D91D212D")).Color, 90), BorderBrush = Ui.Pick("#F2FFFFFF", "#40FFFFFF"), BorderThickness = new Thickness(1), Height = Unit + 20, VerticalAlignment = VerticalAlignment.Bottom };
+            var inner = new Grid(); inner.Children.Add(plate); row.Margin = new Thickness(8, 0, 8, 5); inner.Children.Add(row);
+            shelf = new Border { Child = inner, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
+            label = new Border { CornerRadius = new CornerRadius(7), Background = Ui.Pick("#F7FFFFFF", "#F72E3240"), Padding = new Thickness(10, 4, 10, 5), Child = labelText = new TextBlock { FontSize = 13, Foreground = Ui.Text }, Visibility = Visibility.Collapsed }; over.Children.Add(label);
+            var g = new Grid { RenderTransform = slide }; g.Children.Add(shelf); g.Children.Add(over); Content = g;
+            shelf.MouseMove += (s, e) => { mouse = e.GetPosition(this).X; Aim(); };
+            shelf.MouseLeave += (s, e) => { mouse = -1; Aim(); };
+            plate.MouseRightButtonUp += (s, e) => { var m = new ContextMenu(); Common(m); Menu(m, plate); };
+            DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
+            Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null) foreach (var p in f) Keep(p); };
+        }
+        public override void Place() { Width = SystemParameters.PrimaryScreenWidth; Left = 0; Top = SystemParameters.PrimaryScreenHeight - Height; Raise(); }
+        public void Slide(bool show)
+        {
+            if (show == shown) return; shown = show; if (show) Raise(); else { mouse = -1; Aim(); }
+            slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(show ? 0 : 200, TimeSpan.FromMilliseconds(show ? 200 : 160)) { EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn } });
+        }
+        void Menu(ContextMenu m, FrameworkElement at) { MenuOpen = true; m.Closed += (s, e) => MenuOpen = false; m.Placement = System.Windows.Controls.Primitives.PlacementMode.Top; Popup(m, at); }
+        void Common(ContextMenu m)
+        {
+            m.Items.Add(Bars.Item(Bars.ShowTaskbar ? "Hide Windows taskbar" : "Show Windows taskbar", () => Bars.SetTaskbar(!Bars.ShowTaskbar)));
+            m.Items.Add(Bars.Item("Change the style\u2026", () => Core.Open(Core.Exe, "--page=4"))); m.Items.Add(Bars.Item("Turn off glass desktop", Bars.TurnOff));
+        }
+
+        // Magnify the icons near the pointer; only runs while something is moving.
+        void Aim()
+        {
+            double total = items.Count * (Unit + Gap) + (sep != null ? 13 : 0), x = ActualWidth / 2 - total / 2; hot = null; int si = sep == null ? -1 : row.Children.IndexOf(sep), n = 0;
+            foreach (var i in items)
+            {
+                if (n++ == si) x += 13; double c = x + (Unit + Gap) / 2, d = Math.Abs(mouse - c); x += Unit + Gap;
+                i.Target = mouse < 0 || d > 120 ? 1 : 1 + Grow * (Math.Cos(d / 120 * Math.PI) + 1) / 2; if (i.Cell.IsMouseOver && mouse >= 0) hot = i;
+            }
+            if (!moving) { moving = true; CompositionTarget.Rendering += Step; }
+        }
+        void Step(object s, EventArgs e)
+        {
+            bool more = false;
+            foreach (var i in items) { double d = i.Target - i.Size; if (Math.Abs(d) < 0.004) i.Size = i.Target; else { i.Size += d * 0.35; more = true; } i.Icon.Width = i.Icon.Height = Unit * i.Size; i.Cell.Width = Unit * i.Size + Gap; }
+            if (hot != null) { labelText.Text = hot.Name; label.Visibility = Visibility.Visible; label.Measure(new Size(400, 60)); var p = hot.Cell.TranslatePoint(new Point(hot.Cell.ActualWidth / 2, 0), over); Canvas.SetLeft(label, p.X - label.DesiredSize.Width / 2); Canvas.SetTop(label, p.Y - 36); }
+            else label.Visibility = Visibility.Collapsed;
+            if (!more) { moving = false; CompositionTarget.Rendering -= Step; }
+        }
+
+        static string PinDir { get { return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"); } }
+        static void Keep(string p) { using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) k.SetValue(p, 1); }
+        static void Unkeep(string p) { using (var k = Registry.CurrentUser.CreateSubKey(DockKey)) k.DeleteValue(p, false); }
+
+        readonly Dictionary<string, DockItem> cache = new Dictionary<string, DockItem>();
+        DockItem FromFile(string path, bool custom)
+        {
+            DockItem i; if (cache.TryGetValue(path, out i)) { i.Custom = custom; return i; }
+            string target = path, args = "", icon = "";
+            if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) try
+                {
+                    var t = Type.GetTypeFromProgID("WScript.Shell"); var sh = Activator.CreateInstance(t); var l = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { path });
+                    Func<string, string> get = n => Convert.ToString(l.GetType().InvokeMember(n, BindingFlags.GetProperty, null, l, null));
+                    target = get("TargetPath"); args = get("Arguments"); icon = get("IconLocation").Split(',')[0];
+                }
+                catch { }
+            var name = IOPath.GetFileNameWithoutExtension(path); if (name.Equals("File Explorer", StringComparison.OrdinalIgnoreCase)) target = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            var match = IOPath.GetFileName(target).ToLowerInvariant(); int ps = args.IndexOf("--processStart", StringComparison.OrdinalIgnoreCase); // Discord and friends start through an updater
+            if (ps >= 0) { var a = args.Substring(ps + 14).Trim(' ', '"').Split(' ')[0].Trim('"'); if (a != "") match = a.ToLowerInvariant(); }
+            bool own = icon != "" && !string.Equals(Environment.ExpandEnvironmentVariables(icon), target, StringComparison.OrdinalIgnoreCase);
+            var src = (!own && File.Exists(target) ? Native.IconOf(target) : null) ?? Native.IconOf(path);
+            return cache[path] = Make(new DockItem { Name = name, Launch = path, Match = match, Pinned = true, Custom = custom }, src);
+        }
+        DockItem Make(DockItem i, ImageSource src, FrameworkElement icon = null)
+        {
+            if (icon == null)
+            {
+                if (src != null) icon = new Image { Source = src };
+                else icon = new Border { CornerRadius = new CornerRadius(11), Background = Ui.Accent, Child = new TextBlock { Text = i.Name.Substring(0, 1).ToUpper(), FontSize = 20, Foreground = Ui.AccentText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            }
+            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality); icon.Width = icon.Height = Unit; i.Icon = icon;
+            var s = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom }; s.Children.Add(icon); s.Children.Add(i.Dot = new Ellipse { Width = 4, Height = 4, Fill = Ui.Text, Margin = new Thickness(0, 4, 0, 0), Opacity = 0 });
+            i.Cell = new Grid { Width = Unit + Gap, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) }; i.Cell.Children.Add(s); System.Windows.Automation.AutomationProperties.SetName(i.Cell, i.Name);
+            i.Cell.MouseLeftButtonUp += (o, e) => { if (i.Click != null) i.Click(); else Activate(i); };
+            i.Cell.MouseRightButtonUp += (o, e) =>
+            {
+                var m = new ContextMenu();
+                if (i.Launch != null) m.Items.Add(Bars.Item(i.Windows.Count > 0 ? "Open another" : "Open", () => Core.Open(i.Launch)));
+                if (i.Launch != null && !i.Pinned) m.Items.Add(Bars.Item("Keep in Dock", () => Keep(i.Launch)));
+                if (i.Custom) m.Items.Add(Bars.Item("Remove from Dock", () => Unkeep(i.Launch)));
+                if (i.Windows.Count > 0) m.Items.Add(Bars.Item("Quit", () => { foreach (var h in i.Windows) Native.PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }));
+                if (m.Items.Count > 0) m.Items.Add(new Separator()); Common(m); Menu(m, i.Cell); e.Handled = true;
+            };
+            return i;
+        }
+        void Activate(DockItem i)
+        {
+            if (i.Windows.Count == 0) { if (i == files) Bars.OpenFiles(); else Core.Open(i.Launch); return; }
+            int at = i.Windows.IndexOf(Native.GetForegroundWindow()); var h = i.Windows[(at + 1) % i.Windows.Count];
+            if (Native.IsIconic(h)) Native.ShowWindow(h, 9); Native.SetForegroundWindow(h);
+        }
+        static FrameworkElement Tile(string c1, string c2, UIElement child)
+        {
+            return new Viewbox { Child = new Border { Width = 46, Height = 46, Child = new Border { Margin = new Thickness(3), CornerRadius = new CornerRadius(10), Background = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(c1), (Color)ColorConverter.ConvertFromString(c2), 90), Child = child } } };
+        }
+        DockItem start, trash;
+        DockItem Start()
+        {
+            if (start != null) return start;
+            // Drawn, because the Windows icon font has no Windows logo.
+            var g = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 H9.5 V9.5 H0 Z M10.5,0 H20 V9.5 H10.5 Z M0,10.5 H9.5 V20 H0 Z M10.5,10.5 H20 V20 H10.5 Z"), Fill = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            return start = Make(new DockItem { Name = "Start", Pinned = true, Click = Bars.OpenStart }, null, Tile("#FFFFFF", "#DCE4F0", g));
+        }
+        DockItem files;
+        DockItem FilesItem()
+        {
+            if (files != null) return files;
+            var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,3 A3,3 0 0 1 3,0 H9 L12,4 H23 A3,3 0 0 1 26,7 V18 A3,3 0 0 1 23,21 H3 A3,3 0 0 1 0,18 Z"), Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            return files = Make(new DockItem { Name = "Files", Pinned = true, Match = "files:" }, null, Tile("#63B3FF", "#2A6FE0", p));
+        }
+        DockItem Trash()
+        {
+            if (trash != null) return trash;
+            var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M4,6 H20 M9,6 V4 H15 V6 M6,6 L7,20 H17 L18,6 M10,10 V16 M14,10 V16"), Stroke = Brushes.DimGray, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            return trash = Make(new DockItem { Name = "Recycle Bin", Pinned = true, Click = () => Core.Open("explorer.exe", "shell:RecycleBinFolder") }, null, Tile("#FFFFFF", "#D9DDE6", p));
+        }
+
+        public void Refresh()
+        {
+            var pins = new List<DockItem> { Start() }; bool own = Opt.Is("files", "Custom"); if (own) pins.Add(FilesItem());
+            try { if (Directory.Exists(PinDir)) foreach (var f in new DirectoryInfo(PinDir).GetFiles("*.lnk").OrderBy(f => f.CreationTimeUtc)) { var i = FromFile(f.FullName, false); if (!(own && i.Match == "explorer.exe")) pins.Add(i); } } catch { }
+            using (var k = Registry.CurrentUser.OpenSubKey(DockKey)) if (k != null) foreach (var n in k.GetValueNames()) if (File.Exists(n) || Directory.Exists(n)) pins.Add(FromFile(n, true));
+            foreach (var p in pins) p.Windows.Clear();
+            var run = new List<DockItem>();
+            foreach (var w in Native.AppWindows())
+            {
+                var path = Native.PathOf(w.Pid); if (path == null) continue; var file = IOPath.GetFileName(path).ToLowerInvariant(); if (own && w.Title.StartsWith("Files - ") && path.Equals(Core.Exe, StringComparison.OrdinalIgnoreCase)) file = "files:";
+                if (file == "applicationframehost.exe" || file == "textinputhost.exe") continue; // Store apps open from Start
+                var i = pins.FirstOrDefault(p => p.Match == file) ?? run.FirstOrDefault(p => p.Match == file);
+                if (i == null) { var key = "run:" + path; if (!cache.TryGetValue(key, out i)) i = cache[key] = Make(new DockItem { Name = MenuBar.NameOf(path, w.Hwnd), Launch = path, Match = file }, Native.IconOf(path)); i.Windows.Clear(); run.Add(i); }
+                i.Windows.Add(w.Hwnd);
+            }
+            run = run.OrderBy(r => r.Name).ToList();
+            var all = pins.Concat(run).ToList(); all.Add(Trash());
+            int fit = Math.Max(4, (int)((SystemParameters.PrimaryScreenWidth - 80) / (Unit + Gap))); while (all.Count > fit) all.RemoveAt(all.Count - 2);
+            foreach (var i in all) i.Dot.Opacity = i.Windows.Count > 0 ? 0.8 : 0;
+            var now = string.Join("|", all.Select(i => (i.Launch ?? i.Name) + i.Custom)); if (now == sig) return; sig = now;
+            row.Children.Clear(); items.Clear(); sep = null; bool split = false;
+            foreach (var i in all)
+            {
+                if (!split && (!i.Pinned || i == trash)) { split = true; row.Children.Add(sep = new Rectangle { Width = 1, Height = Unit - 6, Fill = Ui.Dim, Opacity = 0.4, Margin = new Thickness(6, 0, 6, 10), VerticalAlignment = VerticalAlignment.Bottom }); }
+                row.Children.Add(i.Cell); items.Add(i);
+            }
+            Aim();
+        }
+    }
+}

@@ -1,0 +1,5 @@
+*.exe
+shots/
+result.txt
+latest.txt
+LASTWORKDONE.md

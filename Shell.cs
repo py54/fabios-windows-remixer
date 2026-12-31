@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace Remixer
+{
+    // Every choice on the Style page. Stored as plain text in the registry.
+    public static class Opt
+    {
+        const string Key = Core.AppKey + "\\Style";
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Teal" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" } };
+        public static string Get(string n) { return Core.Read(Registry.CurrentUser, Key, n) as string ?? Default[n]; }
+        public static void Set(string n, string v) { using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(n, v); }
+        public static void Reset() { Registry.CurrentUser.DeleteSubKeyTree(Key, false); }
+        public static bool Is(string n, string v) { return Get(n) == v; }
+    }
+
+    // Icons load on one background thread so nothing on screen waits for them.
+    public static class Icons
+    {
+        static readonly BlockingCollection<Action> work = new BlockingCollection<Action>(); static readonly ConcurrentDictionary<string, ImageSource> cache = new ConcurrentDictionary<string, ImageSource>();
+        static Icons() { var t = new Thread(() => { foreach (var a in work.GetConsumingEnumerable()) try { a(); } catch { } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+        public static void Run(Action a) { work.Add(a); }
+        public static void Into(Image img, string key, string path, int px, int flags)
+        {
+            ImageSource s; if (cache.TryGetValue(key, out s)) { img.Source = s; return; }
+            img.Tag = key; work.Add(() => { ImageSource r; if (!cache.TryGetValue(key, out r)) { r = Native.IconOf(path, px, flags); if (cache.Count > 1500) cache.Clear(); if (r != null) cache[key] = r; } img.Dispatcher.BeginInvoke((Action)(() => { if ((string)img.Tag == key) img.Source = r; })); });
+        }
+    }
+
+    public class Link
+    {
+        public string Name, Uri, Words; Link(string n, string u, string w) { Name = n; Uri = u; Words = w; }
+        public static readonly Link[] All = {
+            new Link("Wi-Fi","ms-settings:network-wifi","internet network"), new Link("Bluetooth and devices","ms-settings:bluetooth","headphones mouse controller printer"), new Link("Display","ms-settings:display","screen resolution scale brightness night light"),
+            new Link("Sound","ms-settings:sound","volume speaker microphone"), new Link("Power and battery","ms-settings:powersleep","sleep"), new Link("Notifications","ms-settings:notifications","do not disturb"),
+            new Link("Wallpaper and themes","ms-settings:personalization","background colours lock screen"), new Link("Installed apps","ms-settings:appsfeatures","uninstall remove"), new Link("Default apps","ms-settings:defaultapps","browser"),
+            new Link("Storage","ms-settings:storagesense","disk space clean"), new Link("Touchpad","ms-settings:devices-touchpad","gestures scroll"), new Link("Mouse","ms-settings:mousetouchpad","pointer speed"), new Link("Language and keyboard","ms-settings:regionlanguage","typing"),
+            new Link("Date and time","ms-settings:dateandtime","clock time zone"), new Link("Your account","ms-settings:yourinfo","profile picture"), new Link("Sign-in options","ms-settings:signinoptions","password pin fingerprint"), new Link("Privacy and security","ms-settings:privacy","permissions camera"),
+            new Link("Windows Update","ms-settings:windowsupdate","updates"), new Link("About this PC","ms-settings:about","specs name version") };
+    }
+
+    // Volume and brightness
+    public static class Hardware
+    {
+        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum { int NotUsed(); int GetDefaultAudioEndpoint(int flow, int role, out IDevice d); }
+        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice { int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+        [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IVolume { int A(); int B(); int C(); int D(); int SetMasterVolumeLevelScalar(float v, ref Guid g); int E(); int GetMasterVolumeLevelScalar(out float v); int F(); int G(); int H(); int I(); int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid g); }
+        static IVolume Vol() { var e = (IEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))); IDevice d; e.GetDefaultAudioEndpoint(0, 1, out d); var id = typeof(IVolume).GUID; object o; d.Activate(ref id, 23, IntPtr.Zero, out o); return (IVolume)o; }
+        public static double Volume
+        {
+            get { try { float v; Vol().GetMasterVolumeLevelScalar(out v); return v * 100; } catch { return -1; } }
+            set { try { var g = Guid.Empty; var v = Vol(); v.SetMasterVolumeLevelScalar((float)(value / 100), ref g); if (value > 0) v.SetMute(false, ref g); } catch { } }
+        }
+        public static double Brightness
+        {
+            get { try { using (var q = new System.Management.ManagementObjectSearcher("root\\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness")) foreach (var o in q.Get()) return Convert.ToDouble(o["CurrentBrightness"]); } catch { } return -1; }
+            set { try { using (var q = new System.Management.ManagementObjectSearcher("root\\wmi", "SELECT * FROM WmiMonitorBrightnessMethods")) foreach (System.Management.ManagementObject o in q.Get()) { o.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, (byte)value }); return; } } catch { } }
+        }
+        const string Themes = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+        public static bool DarkMode
+        {
+            get { var v = Core.Read(Registry.CurrentUser, Themes, "AppsUseLightTheme"); return v is int && (int)v == 0; }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(Themes)) { k.SetValue("AppsUseLightTheme", value ? 0 : 1); k.SetValue("SystemUsesLightTheme", value ? 0 : 1); } Native.Broadcast("ImmersiveColorSet"); }
+        }
+
+        // A labelled slider that reads its value in the background. It hides itself if this PC doesn't have the control.
+        public static FrameworkElement Slider(string name, Func<double> get, Action<double> set, double width)
+        {
+            var d = new DockPanel { Margin = new Thickness(0, 6, 0, 6) }; var pct = Ui.T("", 13, Ui.Dim); pct.Width = 42; pct.TextAlignment = TextAlignment.Right; DockPanel.SetDock(pct, Dock.Right); d.Children.Add(pct); var l = Ui.T(name, 14, null, FontWeights.SemiBold); l.Width = 92; l.VerticalAlignment = pct.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(l);
+            var s = new Slider { Minimum = 0, Maximum = 100, Width = width, Style = (Style)Application.Current.FindResource("Slide"), IsMoveToPointEnabled = true, IsEnabled = false }; AutomationProperties.SetName(s, name); d.Children.Add(s); bool ready = false, writing = false; double want = -1;
+            s.ValueChanged += (o, e) => { pct.Text = Math.Round(s.Value) + "%"; if (!ready) return; want = s.Value; if (writing) return; writing = true; Task.Run(() => { while (want >= 0) { var v = want; want = -1; set(v); } writing = false; }); };
+            Task.Run(get).ContinueWith(t => d.Dispatcher.BeginInvoke((Action)(() => { if (t.Result < 0) { d.Visibility = Visibility.Collapsed; return; } s.Value = t.Result; pct.Text = Math.Round(t.Result) + "%"; s.IsEnabled = ready = true; }))); return d;
+        }
+    }
+
+    // A glass pop-up that closes when you click somewhere else or press Esc.
+    public class Pop : Window
+    {
+        protected readonly Border Glass; static readonly Dictionary<Type, Pop> open = new Dictionary<Type, Pop>(); static readonly Dictionary<Type, DateTime> closed = new Dictionary<Type, DateTime>(); bool closing;
+        protected Pop(double w, double h, bool fromTop)
+        {
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; Title = "Remixer " + GetType().Name; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); UseLayoutRounding = true;
+            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60);
+            var move = new TranslateTransform(0, fromTop ? -14 : 14); Glass = new Border { Margin = new Thickness(16), CornerRadius = new CornerRadius(26), Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(20), RenderTransform = move, Opacity = 0, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.28 } }; Content = Glass;
+            Loaded += (s, e) => { var ease = new CubicEase { EasingMode = EasingMode.EaseOut }; Glass.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(140))); move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease }); Front(); };
+            Deactivated += (s, e) => Shut(); PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Shut(); };
+        }
+        void Front() { Activate(); var h = new WindowInteropHelper(this).Handle; Native.ForceForeground(h); }
+        public void Shut() { if (closing) return; closing = true; open.Remove(GetType()); closed[GetType()] = DateTime.UtcNow; Close(); }
+        public static void Toggle<T>(Func<T> make) where T : Pop
+        {
+            Pop p; if (open.TryGetValue(typeof(T), out p)) { p.Shut(); return; }
+            DateTime t; if (closed.TryGetValue(typeof(T), out t) && (DateTime.UtcNow - t).TotalMilliseconds < 250) return; // the same click just closed it
+            var w = make(); open[typeof(T)] = w; w.Show();
+        }
+        protected static Button Pill(string text, Action a) { var b = new Button { Style = (Style)Application.Current.FindResource("Small"), Content = text, Margin = new Thickness(0, 0, 8, 0) }; b.Click += (s, e) => a(); return b; }
+    }
+
+    public class AppItem { public string Name, Id; }
+
+    public class StartMenu : Pop
+    {
+        static List<AppItem> apps = new List<AppItem>(); static DateTime read; const string Used = Core.AppKey + "\\Used";
+        readonly TextBox box; readonly StackPanel body = new StackPanel(); Action first;
+        public static void Load(Action after = null)
+        {
+            if ((DateTime.UtcNow - read).TotalSeconds < 60) return; read = DateTime.UtcNow;
+            Icons.Run(() =>
+            {
+                // The same list the Windows Start menu uses, Store apps included.
+                var t = Type.GetTypeFromProgID("Shell.Application"); var sh = Activator.CreateInstance(t); Func<object, string, BindingFlags, object[], object> call = (o, n, f, a) => o.GetType().InvokeMember(n, f, null, o, a);
+                var items = call(call(sh, "NameSpace", BindingFlags.InvokeMethod, new object[] { "shell:AppsFolder" }), "Items", BindingFlags.InvokeMethod, null); int c = (int)call(items, "Count", BindingFlags.GetProperty, null); var l = new List<AppItem>();
+                for (int i = 0; i < c; i++) { var o = call(items, "Item", BindingFlags.InvokeMethod, new object[] { i }); l.Add(new AppItem { Name = (string)call(o, "Name", BindingFlags.GetProperty, null), Id = (string)call(o, "Path", BindingFlags.GetProperty, null) }); }
+                apps = l.Where(x => !string.IsNullOrEmpty(x.Name) && !x.Id.StartsWith("http")).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); if (after != null) after();
+            });
+        }
+        public StartMenu() : base(640, 620, false)
+        {
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
+            var d = new DockPanel(); Glass.Child = d;
+            var hint = Ui.T("Search apps and settings", 15, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(18, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center;
+            box = new TextBox { FontSize = 15, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(14, 10, 14, 10), VerticalContentAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(box, "Search apps and settings");
+            var g = new Grid(); g.Children.Add(hint); g.Children.Add(box); var sb = new Border { Child = g, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Margin = new Thickness(0, 0, 0, 14) }; DockPanel.SetDock(sb, Dock.Top); d.Children.Add(sb);
+            var foot = new DockPanel { Margin = new Thickness(4, 14, 0, 0), LastChildFill = false }; DockPanel.SetDock(foot, Dock.Bottom); d.Children.Add(foot);
+            var who = Ui.T(Environment.UserName, 14, null, FontWeights.SemiBold); who.VerticalAlignment = VerticalAlignment.Center; foot.Children.Add(who);
+            Button power = null; power = Pill("Power", () => { var m = new ContextMenu { PlacementTarget = power, Placement = System.Windows.Controls.Primitives.PlacementMode.Top }; Bars.PowerItems(m); m.IsOpen = true; }); power.Margin = new Thickness(0);
+            foreach (var b in new[] { power, Pill("Settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); }), Pill("Files", () => { Shut(); Bars.OpenFiles(); }) }) { DockPanel.SetDock(b, Dock.Right); foot.Children.Add(b); }
+            d.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
+            box.TextChanged += (s, e) => { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; Fill(); }; box.KeyDown += (s, e) => { if (e.Key == Key.Enter && first != null) first(); };
+            Loaded += (s, e) => box.Focus(); Fill(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
+        }
+        void Launch(AppItem a)
+        {
+            Shut(); using (var k = Registry.CurrentUser.CreateSubKey(Used)) { var n = k.GetValue(a.Id); k.SetValue(a.Id, (n is int ? (int)n : 0) + 1); } Core.Open("explorer.exe", "shell:AppsFolder\\" + a.Id);
+        }
+        Button Tile(AppItem a)
+        {
+            var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, 64, 4);
+            var s = new StackPanel { Width = 86 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
+            var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a); return b;
+        }
+        void Section(string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, body.Children.Count == 0 ? 0 : 12, 0, 4); body.Children.Add(h); var w = new WrapPanel(); foreach (var a in l) w.Children.Add(Tile(a)); body.Children.Add(w); }
+        void Fill()
+        {
+            body.Children.Clear(); first = null; var q = box.Text.Trim();
+            if (q == "")
+            {
+                if (apps.Count == 0) { body.Children.Add(Ui.T("Loading your apps\u2026", 14, Ui.Dim)); return; }
+                using (var k = Registry.CurrentUser.OpenSubKey(Used)) if (k != null) { var top = apps.Where(a => k.GetValue(a.Id) is int).OrderByDescending(a => (int)k.GetValue(a.Id)).Take(6).ToList(); if (top.Count > 0) Section("Often used", top); }
+                Section("All apps", apps); return;
+            }
+            Func<string, bool> hit = s => CultureInfo.CurrentCulture.CompareInfo.IndexOf(s, q, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+            var found = apps.Where(a => hit(a.Name)).OrderBy(a => a.Name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1).Take(30).ToList(); var links = Link.All.Where(l => hit(l.Name) || hit(l.Words)).Take(6).ToList();
+            if (found.Count > 0) { Section("Apps", found); first = () => Launch(found[0]); }
+            if (links.Count > 0)
+            {
+                var h = Ui.T("Settings", 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 12, 0, 4); body.Children.Add(h);
+                foreach (var x in links) { var l = x; var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = l.Name, FontSize = 14, Margin = new Thickness(6, 2, 0, 2) }, HorizontalContentAlignment = HorizontalAlignment.Left }; b.Click += (s, e) => { Shut(); Core.Open(l.Uri); }; body.Children.Add(b); }
+                if (first == null) first = () => { Shut(); Core.Open(links[0].Uri); };
+            }
+            if (first == null) body.Children.Add(Ui.T("No apps or settings match \u201c" + q + "\u201d.", 14, Ui.Dim));
+        }
+    }
+
+    public class QuickPanel : Pop
+    {
+        public QuickPanel() : base(340, 330, true)
+        {
+            SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
+            var u = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 8) }; s.Children.Add(u);
+            Big(u, "Wi-Fi", "Networks", null, () => { Shut(); Core.Open("ms-availablenetworks:"); }); Big(u, "Bluetooth", "Devices", null, () => { Shut(); Core.Open("ms-settings:bluetooth"); });
+            Big(u, "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
+            Big(u, "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
+            Big(u, "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
+            s.Children.Add(Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 150)); s.Children.Add(Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 150));
+            var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); Core.Open(Core.Exe, "--page=5"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
+        }
+        void Big(Panel p, string name, string sub, Func<bool> on, Action a)
+        {
+            var t = new StackPanel(); t.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold }); var st = new TextBlock { FontSize = 12, Opacity = 0.85, Text = sub ?? "" }; t.Children.Add(st);
+            var b = new System.Windows.Controls.Primitives.ToggleButton { Style = (Style)FindResource("Big"), Content = t, IsChecked = on != null && on() }; if (on != null) st.Text = on() ? "On" : "Off"; AutomationProperties.SetName(b, name);
+            b.Click += (s, e) => { try { a(); } catch { } b.IsChecked = on != null && on(); if (on != null) st.Text = on() ? "On" : "Off"; }; p.Children.Add(b);
+        }
+    }
+
+    public class CalendarPop : Pop
+    {
+        DateTime month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); readonly System.Windows.Controls.Primitives.UniformGrid grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 }; readonly TextBlock head = Ui.T("", 15, null, FontWeights.SemiBold);
+        public CalendarPop() : base(320, 400, true)
+        {
+            SizeToContent = SizeToContent.Height; Height = double.NaN; Glass.VerticalAlignment = VerticalAlignment.Top; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s;
+            var now = Ui.T(DateTime.Now.ToString(Bars.TimeFormat), 34, null, FontWeights.SemiBold); s.Children.Add(now); s.Children.Add(Ui.T(DateTime.Now.ToString("dddd, MMMM d"), 14, Ui.Dim));
+            var top = new DockPanel { Margin = new Thickness(0, 16, 0, 8), LastChildFill = false }; head.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(head);
+            foreach (var x in new[] { 1, -1 }) { int n = x; var b = Pill(n > 0 ? "Next" : "Back", () => { month = month.AddMonths(n); Fill(); }); b.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); top.Children.Add(b); }
+            s.Children.Add(top); s.Children.Add(grid); var nb = Pill("Notifications", () => { Shut(); Native.WinKey('N'); }); nb.HorizontalAlignment = HorizontalAlignment.Left; nb.Margin = new Thickness(0, 14, 0, 0); s.Children.Add(nb); Fill();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; t.Tick += (o, e) => now.Text = DateTime.Now.ToString(Bars.TimeFormat); t.Start(); Closed += (o, e) => t.Stop();
+        }
+        void Fill()
+        {
+            head.Text = month.ToString("MMMM yyyy"); grid.Children.Clear(); var f = CultureInfo.CurrentCulture.DateTimeFormat; int start = (int)f.FirstDayOfWeek;
+            for (int i = 0; i < 7; i++) { var d = Ui.T(f.ShortestDayNames[(start + i) % 7], 12, Ui.Dim); d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 0, 0, 4); grid.Children.Add(d); }
+            for (int i = 0; i < ((int)month.DayOfWeek - start + 7) % 7; i++) grid.Children.Add(new Border());
+            for (int i = 1; i <= DateTime.DaysInMonth(month.Year, month.Month); i++) { bool today = new DateTime(month.Year, month.Month, i) == DateTime.Today; grid.Children.Add(new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = today ? Ui.Accent : null, Child = new TextBlock { Text = i.ToString(), FontSize = 13, Foreground = today ? Ui.AccentText : Ui.Text, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } }); }
+        }
+    }
+
+    // The Windows key opens our Start menu. Shortcuts such as Win+D still work, and the hook is removed during full-screen games.
+    public class KeyHook
+    {
+        delegate IntPtr Proc(int code, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, Proc p, IntPtr m, uint t); [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h); [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int c, IntPtr w, IntPtr l);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string n);
+        readonly Proc keep; IntPtr hook; readonly Dispatcher ui; Dispatcher mine; bool win, other, mask, wanted; int eaten;
+        public KeyHook(Dispatcher d) { ui = d; keep = Hit; var ready = new ManualResetEvent(false); var t = new Thread(() => { mine = Dispatcher.CurrentDispatcher; ready.Set(); Dispatcher.Run(); }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); ready.WaitOne(); }
+        public void Set(bool on) { if (on == wanted) return; wanted = on; mine.BeginInvoke((Action)(() => { if (on && hook == IntPtr.Zero) hook = SetWindowsHookEx(13, keep, GetModuleHandle(null), 0); else if (!on && hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; win = false; } })); }
+        IntPtr Hit(int code, IntPtr w, IntPtr l)
+        {
+            if (code < 0) return CallNextHookEx(hook, code, w, l);
+            int vk = Marshal.ReadInt32(l), flags = Marshal.ReadInt32(l, 8); if ((flags & 0x10) != 0) return CallNextHookEx(hook, code, w, l);
+            bool down = (flags & 0x80) == 0;
+            if (vk == 0x5B || vk == 0x5C)
+            {
+                if (down) { if (!win) { win = true; other = mask = false; } }
+                else
+                {
+                    win = false; bool start = !other && Opt.Is("start", "Custom");
+                    if (start || mask) { if (start) ui.BeginInvoke((Action)Bars.OpenStart); Native.EndWinQuietly((byte)vk); return (IntPtr)1; }
+                }
+            }
+            else if (!down && vk == eaten) { eaten = 0; return (IntPtr)1; }
+            else if (down && win)
+            {
+                bool lone = !other; other = true; Action a = null;
+                if (vk == eaten) return (IntPtr)1;
+                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if (vk == 'S' && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; }
+                if (a != null) { mask = true; eaten = vk; ui.BeginInvoke(a); return (IntPtr)1; }
+            }
+            return CallNextHookEx(hook, code, w, l);
+        }
+    }
+}
