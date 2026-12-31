@@ -192,7 +192,7 @@ namespace Remixer
             var head = new StackPanel { Margin = new Thickness(28, 26, 28, 16) }; head.Children.Add(title = Ui.T("", 28, null, FontWeights.Bold)); head.Children.Add(sub = Ui.T("", 14, Ui.Dim)); sub.Margin = new Thickness(0, 4, 0, 0); main.Children.Add(head);
             stats = new Grid { Margin = new Thickness(28, 0, 28, 16) }; Grid.SetRow(stats, 1); main.Children.Add(stats);
             procs = Stat(0, "Processes", false, out procNote); TextBlock x; mem = Stat(1, "Memory in use", false, out x); memNote = x; cpu = Stat(2, "Processor", true, out x); x.Text = "right now";
-            var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Grid.SetRow(scroll, 2); main.Children.Add(scroll);
+            scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Grid.SetRow(scroll, 2); main.Children.Add(scroll);
             var foot = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(28, 14, 28, 14) }; Grid.SetRow(foot, 3); main.Children.Add(foot);
             var fg = new DockPanel(); foot.Child = fg; go = new Button { Style = (Style)FindResource("Primary") }; DockPanel.SetDock(go, Dock.Right); fg.Children.Add(go);
             fg.Children.Add(status = Ui.T("", 13, Ui.Dim)); status.VerticalAlignment = VerticalAlignment.Center; status.Margin = new Thickness(0, 0, 16, 0);
@@ -203,7 +203,7 @@ namespace Remixer
             Ui.Idle(this);
             int p; navs[start != null && start.StartsWith("--page=") && int.TryParse(start.Substring(7), out p) ? p : 0].IsChecked = true;
         }
-        const int Settings = 3; readonly TextBox box; string find; Updater.Info offer; FrameworkElement offered;
+        const int Settings = 3; readonly ScrollViewer scroll; readonly TextBox box; string find; Updater.Info offer; FrameworkElement offered;
         // The question in the top right corner. After "Not now" a small button stays there.
         void Offer(bool ask)
         {
@@ -363,7 +363,7 @@ namespace Remixer
         // Everything in the app that matches, ready to use right here, and the pages of Settings that do.
         void Search(string q)
         {
-            find = q; Head("Search", "What matches \u201c" + q + "\u201d.", false, null); var g = Group();
+            scroll.ScrollToTop(); find = q; Head("Search", "What matches \u201c" + q + "\u201d.", false, null); var g = Group();
             for (int i = 0; i < navs.Count; i++) { int n = i; var name = AutomationProperties.GetName(navs[i]); if (Hit(name, n == 2 ? "memory ram processor close apps game time" : n == 4 ? "style desktop wallpaper theme" : null)) Row(g, name, null, Act("Open", "Open " + name, () => { if (n == page) Show(n); else navs[n].IsChecked = true; })); }
             Customize(); TweakPage(Core.Speed, true); status.Text = "";
             g = Group(); foreach (var x in Link.All.Where(l => Hit(l.Name, l.Words))) { var l = x; Row(g, l.Name, "In Settings", Act("Open", "Open " + l.Name, l.Open)); }
@@ -435,7 +435,7 @@ namespace Remixer
 
         void Show(int p)
         {
-            find = null; box.Text = ""; page = p; var none = new List<Tweak>();
+            if (p != page || find != null) scroll.ScrollToTop(); find = null; box.Text = ""; page = p; var none = new List<Tweak>();
             if (p == 0) { Head("Speed", "Make Windows lighter so games run smoother.", true, "Turn on recommended"); FreeRows(); Title2("Lighter Windows"); TweakPage(Core.SpeedPage, true); }
             else if (p == 6) DebloatPage();
             else if (p == 4)
