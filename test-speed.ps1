@@ -20,11 +20,16 @@ $was = StartSpeed "$old\FabiosWindowsRemixer.exe" 'released'
 $now = StartSpeed $exe 'new'; Check "Start is quick ($now ms, released version $was ms)" ($now -gt 0 -and $now -le 200)
 # Scrolling 3000 files and moving over the Dock: how much processor time it costs, next to the released version.
 $many = "$env:TEMP\rxmany"; mkdir $many -Force | Out-Null; 1..3000 | % { [IO.File]::WriteAllText("$many\file$_.txt", 'x') }
-function Cost($file, $name) {
-    $p = Start-Process $file '--files', $many -PassThru; Start-Sleep 5; $p.Refresh(); $r = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).Current.BoundingRectangle; [W]::SetCursorPos([int]($r.X + $r.Width * 0.6), [int]($r.Y + $r.Height * 0.6)) | Out-Null; Start-Sleep 1; $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds
-    1..60 | % { [W]::mouse_event(0x800, 0, 0, $(if ($_ -le 40) { [uint32]4294967176 } else { [uint32]120 }), 0); Start-Sleep -m 40 }; Start-Sleep 1; $p.Refresh(); $files = [int]($p.TotalProcessorTime.TotalMilliseconds - $c); $mb = [int]($p.PrivateMemorySize64 / 1MB); Stop-Process -Id $p.Id -Force
-    Start-Process $file '--bars'; Start-Sleep 10; $p = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').ProcessId; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $c = $p.TotalProcessorTime.TotalMilliseconds
-    1..120 | % { [W]::SetCursorPos([int]($b.Width / 2 + 120 * [math]::Sin($_ / 8)), $b.Height - 40) | Out-Null; Start-Sleep -m 25 }; Start-Sleep 1; $p.Refresh(); $dock = [int]($p.TotalProcessorTime.TotalMilliseconds - $c); if ($name -eq 'new') { Shot 's-dock' | Out-Null }; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2
-    Write-Host "COST ${name}: scrolling $files ms, Dock $dock ms, Files memory $mb MB"; $files; $dock
+function Used($p, $act) { $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; & $act; Start-Sleep 1; $p.Refresh(); [int]($p.TotalProcessorTime.TotalMilliseconds - $c) }
+function Scroll($file, $mode) {
+    $env:RX_T = $mode; $p = Start-Process $file '--files', $many -PassThru; Start-Sleep 5; $p.Refresh(); $r = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).Current.BoundingRectangle; [W]::SetCursorPos([int]($r.X + $r.Width * 0.6), [int]($r.Y + $r.Height * 0.6)) | Out-Null; Start-Sleep 1
+    $n = 1..3 | % { Used $p { 1..60 | % { [W]::mouse_event(0x800, 0, 0, $(if ($_ -le 40) { [uint32]4294967176 } else { [uint32]120 }), 0); Start-Sleep -m 40 } } }; $p.Refresh()
+    Write-Host "COST scroll $(Split-Path (Split-Path $file) -Leaf) [$mode]: $n ms, memory $([int]($p.PrivateMemorySize64 / 1MB)) MB"; Stop-Process -Id $p.Id -Force; ($n | sort)[1]
 }
-$a = Cost "$old\FabiosWindowsRemixer.exe" 'released'; $c = Cost $exe 'new'; Check "scrolling is lighter ($($c[0]) ms, was $($a[0]) ms)" ($c[0] -lt $a[0]); Check "Dock is lighter ($($c[1]) ms, was $($a[1]) ms)" ($c[1] -lt $a[1]); Remove-Item $many -Recurse -Force
+function DockMove($file, $mode) {
+    $env:RX_T = $mode; Start-Process $file '--bars'; Start-Sleep 9; $p = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='FabiosWindowsRemixer.exe'" | ? CommandLine -match '--bars').ProcessId; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $n = 1..3 | % { Used $p { 1..160 | % { [W]::SetCursorPos([int]($b.Width / 2 + 120 * [math]::Sin($_ / 8)), $b.Height - 40) | Out-Null; Start-Sleep -m 20 } } }
+    if ($file -eq $exe) { Shot "s-dock$mode" | Out-Null }; Write-Host "COST dock $(Split-Path (Split-Path $file) -Leaf) [$mode]: $n ms"; Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 2; ($n | sort)[1]
+}
+$a = Scroll "$old\FabiosWindowsRemixer.exe" ''; foreach ($m in '', 'soft', 'rec', 'rec soft') { $c = Scroll $exe $m }; Check "scrolling is lighter ($c ms, was $a ms)" ($c -lt $a)
+$a = DockMove "$old\FabiosWindowsRemixer.exe" ''; foreach ($m in '', 'dlow') { $c = DockMove $exe $m }; Check "Dock is lighter ($c ms, was $a ms)" ($c -lt $a); $env:RX_T = ''; Remove-Item $many -Recurse -Force

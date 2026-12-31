@@ -34,7 +34,7 @@ namespace Remixer
             }
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             // Only the Dock draws without the graphics chip: see-through windows are slower with it, and a game keeps the chip to itself. Files and the main window need it to scroll smoothly.
-            if (args.Length > 0 && args[0] == "--bars") RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            if ((Environment.GetEnvironmentVariable("RX_T") ?? "").Contains("soft") || args.Length > 0 && args[0] == "--bars") RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
