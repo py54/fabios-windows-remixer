@@ -24,7 +24,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Everything off until he turns it on. Switches act at once and can be undone.
 - Calm, Apple-like look: System Settings style sidebar with coloured icon tiles, soft glass cards, segmented controls, system-blue default. Simple and not confusing.
 - Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
-- Idle memory (Dock plus guard) under 20 MB and the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and the Dock draws without the graphics chip.
+- Idle memory (Dock plus guard) under 20 MB and the main window under 40 MB, counted as private working set like Task Manager. `Ui.Rest` and `Native.Trim` do that, and every window draws without the graphics chip.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
 - Must stay pinnable to the taskbar: keep the same file path and don't set an app ID.
 - Uninstall must put the whole PC back to normal. Never leave the taskbar hidden, even after a crash.
@@ -37,7 +37,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
 ## Where things stand (31 Dec 2026)
-Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window about 8 MB.
+Memory on Fabio's T490: Dock 15.6 MB plus guard 0.7 MB when idle, main window about 5 MB sitting open and 20 MB at most while clicking through pages. Drawing without the graphics chip cut that from 57 MB.
 
 `test.ps1` runs on GitHub's machine for every push and covers: switches on and off, admin switches, removing a built-in app, Dock, taskbar at the bottom edge, Files, Start and search, Windows key, Win+A, Win+S, Win+E, Undo, the Dock being killed, and Uninstall. Read `result.txt` and the pictures on the `ci-shots` branch.
 

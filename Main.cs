@@ -33,8 +33,8 @@ namespace Remixer
                 var r = Core.Uninstall(); if (!quiet) MessageBox.Show(r ?? "Uninstalled. Windows is back to how it was.", Core.AppName); return r == null ? 0 : 1;
             }
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            // No 3D device in the Dock: it saves memory and leaves the graphics chip to your game.
-            if (args.Length > 0 && args[0] == "--bars") RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            // No 3D device: it saves memory and leaves the graphics chip to your game.
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
@@ -318,7 +318,7 @@ namespace Remixer
 
         void Show(int p)
         {
-            page = p; var none = new List<Tweak>(); Ui.Rest(2);
+            page = p; var none = new List<Tweak>(); Ui.Rest(0.7);
             if (p == 0) { Head("Speed", "Make Windows lighter so games run smoother.", true, "Turn on recommended"); TweakPage(Core.SpeedPage, true); }
             else if (p == 7) DebloatPage();
             else if (p == 3)
