@@ -226,7 +226,7 @@ namespace Remixer
         {
             var l = Enumerable.Range(0, 5).Select(i => Read(Registry.CurrentUser, CV + "Explorer\\Wallpapers", "BackgroundHistoryPath" + i) as string).ToList();
             try { l.AddRange(Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Web\\Wallpaper"), "*.jpg", SearchOption.AllDirectories)); } catch { }
-            return l.Where(f => !string.IsNullOrEmpty(f) && File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+            return l.Where(f => !string.IsNullOrEmpty(f) && File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList();
         }
         static string WallFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FabiosWindowsRemixer\\wallpaper.jpg"); } }
 
@@ -431,21 +431,24 @@ namespace Remixer
         }
 
         // ---- Everything that runs, for our own Task Manager. One question to Windows for all of it, so looking costs next to nothing.
-        public class Running { public string Key, Name, File; public long Bytes; public double Cpu; public bool System; public List<int> Pids = new List<int>(); public string Path; }
+        public class Running { public string Key, Name, File; public long Bytes; public double Cpu; public bool System, Other; public List<int> Pids = new List<int>(); public string Path; }
         static Dictionary<int, long> spent = new Dictionary<int, long>(); static long asked; static readonly Dictionary<string, string> called = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); static readonly object looking = new object();
         public static List<Running> ListRunning()
         {
             lock (looking)
             {
                 var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows); int mine = Native.SessionOf(Process.GetCurrentProcess().Id); long now = Stopwatch.GetTimestamp(); double took = (now - asked) * 1e7 / Stopwatch.Frequency * Environment.ProcessorCount;
-                var d = new Dictionary<string, Running>(); var next = new Dictionary<int, long>();
+                var shown = new HashSet<string>(Native.AppWindows().Select(w => Native.PathOf(w.Pid) ?? ""), StringComparer.OrdinalIgnoreCase); var d = new Dictionary<string, Running>(); var next = new Dictionary<int, long>();
                 foreach (var p in Native.Processes())
                 {
-                    if (p.Pid == 0) continue; var path = Native.PathOf(p.Pid); bool sys = p.Session != mine || path == null || path.StartsWith(win, StringComparison.OrdinalIgnoreCase); var key = (path ?? p.Name).ToLowerInvariant() + (sys ? "|" : ""); Running r;
+                    if (p.Pid == 0) continue; var path = Native.PathOf(p.Pid); bool other = p.Session != mine && p.Session != 0;
+                    // Notepad and the like live in the Windows folder too, but with a window they are yours to close. These three hold up the desktop and Store apps.
+                    bool sys = p.Session != mine || path == null || path.StartsWith(win, StringComparison.OrdinalIgnoreCase) && (!shown.Contains(path) || new[] { "explorer.exe", "applicationframehost.exe", "textinputhost.exe" }.Contains(p.Name.ToLowerInvariant()));
+                    var key = (path ?? p.Name).ToLowerInvariant() + (other ? "|" + p.Session : sys ? "|" : ""); Running r;
                     if (!d.TryGetValue(key, out r))
                     {
                         string name = null; if (path != null && !called.TryGetValue(path, out name)) { try { name = FileVersionInfo.GetVersionInfo(path).FileDescription; } catch { } called[path] = name; }
-                        if (p.Name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) name = "Windows services"; d[key] = r = new Running { Key = key, Path = path, File = p.Name, System = sys, Name = string.IsNullOrWhiteSpace(name) ? p.Name.Replace(".exe", "") : name.Trim() };
+                        if (p.Name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) name = "Windows services"; d[key] = r = new Running { Key = key, Path = path, File = p.Name, System = sys, Other = other, Name = string.IsNullOrWhiteSpace(name) ? p.Name.Replace(".exe", "") : name.Trim() };
                     }
                     long before; r.Pids.Add(p.Pid); r.Bytes += p.Bytes; next[p.Pid] = p.Time; if (asked != 0 && spent.TryGetValue(p.Pid, out before) && p.Time > before) r.Cpu += (p.Time - before) * 100 / took;
                 }

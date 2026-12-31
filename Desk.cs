@@ -18,8 +18,8 @@ namespace Remixer
         interface IProvider { [PreserveSig] int QueryService(ref Guid service, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
         [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IBrowser { void A(); void B(); void C(); void D(); void E(); void F(); void G(); void H(); void I(); void J(); void K(); void L(); [PreserveSig] int QueryActiveShellView([MarshalAs(UnmanagedType.IUnknown)] out object view); }
-        [ComImport, Guid("00000114-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IOleWindow { [PreserveSig] int GetWindow(out IntPtr h); }
+        [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellView { [PreserveSig] int GetWindow(out IntPtr h); }
         [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IItem { void A(); void B(); [PreserveSig] int GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name); }
         // IFolderView2
@@ -55,7 +55,7 @@ namespace Remixer
             return l;
         }
         static void Free(List<Spot> l) { foreach (var s in l) Marshal.FreeCoTaskMem(s.Id); }
-        static long Tell(IView v, uint msg, int l) { IntPtr h, r; ((IOleWindow)v).GetWindow(out h); SendMessageTimeoutW(FindWindowEx(h, IntPtr.Zero, "SysListView32", null), msg, IntPtr.Zero, (IntPtr)l, 2, 3000, out r); return r.ToInt64(); }
+        static long Tell(IView v, uint msg, int l) { IntPtr h, r; ((IShellView)v).GetWindow(out h); SendMessageTimeoutW(FindWindowEx(h, IntPtr.Zero, "SysListView32", null), msg, IntPtr.Zero, (IntPtr)l, 2, 3000, out r); return r.ToInt64(); }
         static void Put(IView v, List<Spot> l, List<Native.POINT> at) { if (l.Count > 0) v.SelectAndPositionItems(l.Count, l.Select(s => s.Id).ToArray(), at.ToArray(), 0x40000080); }
 
         // More icons than fit: the next smaller size is used, so none ends up on top of another.
