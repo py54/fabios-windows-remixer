@@ -24,6 +24,7 @@ function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Slee
 [W]::MoveWindow([W]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', [NullString]::Value), 0, 40, 1000, 560, $true) | Out-Null
 if ($env:PART -eq 'setup') { . ./test-setup.ps1; exit $script:bad }
 New-Item $k -Force | Out-Null # someone who has used the app before, so the welcome stays away
+if ($env:PART -eq 'boost') { . ./test-boost.ps1; exit $script:bad }
 if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
 if ($env:PART -in 'tasks', 'desk', 'dock', 'menu', 'start') { . ./test-desk.ps1; exit $script:bad }
 if ($env:PART -eq 'files') { . ./test-full.ps1; . ./test-speed.ps1; . ./test-files.ps1; "$script:bad failed"; exit $script:bad }
