@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.16.0")]
-[assembly: AssemblyFileVersion("1.0.16.0")]
+[assembly: AssemblyVersion("1.0.17.0")]
+[assembly: AssemblyFileVersion("1.0.17.0")]
 
 namespace Remixer
 {
@@ -122,7 +122,8 @@ namespace Remixer
         const string CV = "Software\\Microsoft\\Windows\\CurrentVersion\\";
         const string Adv = CV + "Explorer\\Advanced";
         public static readonly string ExePath = Process.GetCurrentProcess().MainModule.FileName; // read once: an update renames the running file
-        public static string Exe { get { return ExePath; } }
+        public static string Target; // Setup works on the app it installs, not on itself
+        public static string Exe { get { return Target ?? ExePath; } }
 
         public static readonly List<Tweak> Speed = new List<Tweak> {
             new Tweak { Id="power", Title="Best performance power mode", Desc="Lets the processor run at full speed. Runs warmer and uses more battery.", Recommended=true,
@@ -318,14 +319,27 @@ namespace Remixer
         }
 
         // ---- Uninstall: put everything back first, then remove the app.
-        const string UninstallKey = CV + "Uninstall\\FabiosWindowsRemixer";
+        public const string UninstallKey = CV + "Uninstall\\FabiosWindowsRemixer";
         public static void ListInWindows()
         {
             using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
-                k.SetValue("DisplayName", AppName); k.SetValue("DisplayIcon", Exe); k.SetValue("DisplayVersion", Updater.Current.ToString()); k.SetValue("Publisher", "Fabio");
+                k.SetValue("DisplayName", AppName); k.SetValue("DisplayIcon", Exe); k.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(Exe).ProductVersion); k.SetValue("InstallLocation", Path.GetDirectoryName(Exe)); k.SetValue("Publisher", "Fabio");
                 k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall"); k.SetValue("QuietUninstallString", "\"" + Exe + "\" --uninstall --quiet"); k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
             }
+        }
+        // In Start and, if wanted, on the desktop. Setup makes them, Uninstall takes them away.
+        static readonly Environment.SpecialFolder[] Spots = { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory };
+        static string Link(Environment.SpecialFolder f) { return Path.Combine(Environment.GetFolderPath(f), AppName + ".lnk"); }
+        public static void Shortcuts(bool desktop)
+        {
+            dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            foreach (var f in Spots) if (desktop || f != Environment.SpecialFolder.DesktopDirectory) { dynamic l = sh.CreateShortcut(Link(f)); l.TargetPath = Exe; l.WorkingDirectory = Path.GetDirectoryName(Exe); l.Save(); }
+        }
+        public static void CloseWindows()
+        {
+            int me = Process.GetCurrentProcess().Id;
+            foreach (var w in Native.AppWindows()) if (w.Pid != me && string.Equals(Native.PathOf(w.Pid), Exe, StringComparison.OrdinalIgnoreCase)) Native.PostMessage(w.Hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
         }
         // Null means it worked and the caller should close now. Otherwise nothing was removed, so it can be tried again.
         public static string Uninstall()
@@ -335,10 +349,10 @@ namespace Remixer
             if (left.Count > 0) return "Not uninstalled yet. Still to put back: " + string.Join(", ", left) + ". " + note;
             SetBarsAutostart(false); StopBars(); Desk.PutAllBack();
             Registry.CurrentUser.DeleteSubKeyTree(AppKey, false); Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
-            int me = Process.GetCurrentProcess().Id;
-            foreach (var w in Native.AppWindows()) if (w.Pid != me && string.Equals(Native.PathOf(w.Pid), Exe, StringComparison.OrdinalIgnoreCase)) Native.PostMessage(w.Hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
+            CloseWindows(); foreach (var f in Spots) try { File.Delete(Link(f)); } catch { }
+            var dir = Path.GetDirectoryName(Exe); bool ours = Path.GetFileName(dir).Equals("FabiosWindowsRemixer", StringComparison.OrdinalIgnoreCase); // rmdir only takes an empty folder
             // A running file can't delete itself, so Windows does it a moment after we close.
-            Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 >nul & del /q \"" + Exe + "\" \"" + Exe + ".old\"") { UseShellExecute = false, CreateNoWindow = true });
+            Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 >nul & del /q \"" + Exe + "\" \"" + Exe + ".old\"" + (ours ? " & rmdir \"" + dir + "\"" : "")) { UseShellExecute = false, CreateNoWindow = true });
             return null;
         }
 
@@ -478,6 +492,18 @@ namespace Remixer
             double was = Native.Memory().ullAvailPhys; int front, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out front);
             foreach (var p in Native.Processes()) if (p.Session == mine && p.Pid != front && !p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) Native.Squeeze(p.Pid);
             Thread.Sleep(1500); return Math.Max(0, Native.Memory().ullAvailPhys - was);
+        }
+        // "Keep idle apps small": the Dock calls this every 30 seconds. An app that did next to nothing since the last time, and isn't in front, gives its memory back.
+        static Dictionary<int, long> worked = new Dictionary<int, long>(); static string wasFront;
+        public static void Shrink()
+        {
+            int pid, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid); var all = Native.Processes(); var front = all.Where(p => p.Pid == pid).Select(p => p.Name).FirstOrDefault(); var next = new Dictionary<int, long>();
+            foreach (var p in all)
+            {
+                long was; next[p.Pid] = p.Time; if (p.Session != mine || p.Bytes < 20 << 20 || p.Name == front || p.Name == wasFront || p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) continue;
+                if (worked.TryGetValue(p.Pid, out was) && p.Time - was < 3000000) Native.Squeeze(p.Pid); // 0.3 seconds of work in 30
+            }
+            worked = next; wasFront = front;
         }
         // The files Windows keeps in memory. Needs admin.
         public static string EmptyCache()

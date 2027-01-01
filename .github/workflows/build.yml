@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, keys, update, files, settings, tasks, desk, dock, menu, start]
+        part: [app, keys, update, files, settings, tasks, desk, dock, menu, start, setup]
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -52,8 +52,9 @@ jobs:
         run: |
           v=$(sed -n 's/.*AssemblyFileVersion("\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' Core.cs)
           gh release view "v$v" >/dev/null 2>&1 && { echo "v$v is already out"; exit 0; }
+          cp FabiosWindowsRemixer.exe FabiosWindowsRemixerSetup.exe # the same file: the name makes it Setup
           printf '%s %s' "$v" "$(sha256sum FabiosWindowsRemixer.exe | cut -d' ' -f1)" > version.txt
           # Versions up to 1.6.0 read latest.txt and only go up, so they pass through v1.6.1 to get to the new numbers. Keep that release.
           gh release view v1.6.1 >/dev/null 2>&1 || { printf '1.6.1 %s' "$(cut -d' ' -f2 version.txt)" > latest.txt; gh release create v1.6.1 FabiosWindowsRemixer.exe latest.txt --latest=false --title "Bridge from the old numbers" --notes "Takes apps with the old numbers (1.1.0 to 1.6.0) to the new ones. This is $v. Don't delete it."; rm latest.txt; }
           gh release download v1.6.1 -p latest.txt
-          gh release create "v$v" FabiosWindowsRemixer.exe version.txt latest.txt --latest --title "$v" --notes "The app installs this by itself."
+          gh release create "v$v" FabiosWindowsRemixerSetup.exe FabiosWindowsRemixer.exe version.txt latest.txt --latest --title "$v" --notes "The app installs this by itself."

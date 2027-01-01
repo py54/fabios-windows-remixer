@@ -25,13 +25,13 @@ namespace Remixer
 
         public static bool Failed;
         // Null means up to date, or that the check failed three times (then Failed is true).
-        public static Info Check()
+        public static Info Check(bool any = false)
         {
             for (int i = 0; ; i++) try
             {
                 long n; string s; using (var r = new StreamReader(Get(Root + "latest/download/version.txt", 6000, out n))) s = r.ReadToEnd();
                 Failed = false; var p = s.Trim().Split(' '); var v = new Version(p[0]);
-                return p.Length == 2 && p[1].Length == 64 && v > Current ? new Info { Version = v, Hash = p[1] } : null;
+                return p.Length == 2 && p[1].Length == 64 && (any || v > Current) ? new Info { Version = v, Hash = p[1] } : null;
             }
             catch { if (i == 2) { Failed = true; return null; } Thread.Sleep(3000); }
         }
@@ -52,8 +52,8 @@ namespace Remixer
                     if (!BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").Equals(i.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The download was damaged.");
                 progress(1); // the last moment to cancel
                 if (File.Exists(old)) File.Delete(old);
-                File.Move(exe, old);
-                try { File.Move(fresh, exe); } catch { File.Move(old, exe); throw; }
+                bool had = File.Exists(exe); if (had) File.Move(exe, old); // Setup also comes here, and then there may be none yet
+                try { File.Move(fresh, exe); } catch { if (had) File.Move(old, exe); throw; }
             }
             catch { try { File.Delete(fresh); } catch { } throw; }
         }

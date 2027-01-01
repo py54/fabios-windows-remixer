@@ -501,6 +501,7 @@ namespace Remixer
                 g.Children.Clear(); for (int i = 0; i < r.Length; i += 2) Kit.Row(g, r[i], r[i + 1]);
                 Kit.Row(g, "Copy all of this", null, Kit.Small("Copy", "Copy the details", () => { try { Clipboard.SetText(string.Join("\r\n", Enumerable.Range(0, r.Length / 2).Select(i => r[i * 2] + ": " + r[i * 2 + 1]))); status.Text = "Copied."; } catch { } }));
             });
+            Head("This app"); var t = Group(); Kit.Row(t, "Terms and privacy policy", "Version " + Updater.Current + ". It doesn\u2019t collect data about you.", Kit.Small("Read", "Read the terms and privacy policy", () => { t.Children.Clear(); t.Children.Add(SetupWindow.Papers()); }));
             Rest("Rename this PC", "ms-settings:about", "Recovery", "ms-settings:recovery", "Troubleshoot", "ms-settings:troubleshoot");
         }
     }

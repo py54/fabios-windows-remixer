@@ -65,6 +65,7 @@ namespace Remixer
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); if (ask != null) ask.Place(); LayDesk(); }));
             // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
             var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
+            var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) }; idle.Tick += (s, e) => { if (Opt.Is("idle", "On")) ThreadPool.QueueUserWorkItem(_ => { try { Core.Shrink(); } catch { } }); }; idle.Start();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0); Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0); // 0xB: you let go of a window you moved
@@ -208,12 +209,14 @@ namespace Remixer
     {
         const int Parts = 4; static int done; public static void Step() { Interlocked.Increment(ref done); } public static void Ready() { Interlocked.Exchange(ref done, Parts); }
         // "startup" is the loading screen. An update uses two: "updating" in the old version, up to Share, and "finishing" in the new one, for the rest.
-        const double Share = 0.9; static double goal, drawn; static volatile bool gone, cancelled;
+        const double Share = 0.9; static double goal, drawn; static volatile bool gone, cancelled, finish; static Thread screen;
         public static void Begin(string kind)
         {
-            if (kind == "startup" && !Opt.Is("boot", "Show")) return; gone = cancelled = false; goal = drawn = 0;
-            var t = new Thread(() => { try { new Boot(kind).Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
+            if (kind == "startup" && !Opt.Is("boot", "Show")) return; gone = cancelled = finish = false; goal = drawn = 0;
+            var t = new Thread(() => { try { new Boot(kind).Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); screen = t;
         }
+        // Setup has no second screen: this one goes on to 100% and waits for Okay.
+        public static void Finish() { finish = true; screen.Join(); }
         // At 1 it waits for the bar: the Cancel button must be gone before the files change.
         public static void Fill(double part)
         {
@@ -230,9 +233,9 @@ namespace Remixer
         readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade; int left = int.MaxValue; bool complete;
         Boot(string kind)
         {
-            bool old = kind == "updating", update = kind != "startup"; double from = line = kind == "finishing" ? Share : 0; int wide = update ? 420 : 320;
+            bool setup = kind == "downloading", old = kind == "updating" || setup, update = kind != "startup"; double from = line = kind == "finishing" ? Share : 0; int wide = update ? 420 : 320;
             Title = "Remixer " + kind; Background = Ui.Bg; var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = wide }; Content = s; s.Children.Add(new Image { Source = Ui.Logo, Width = 96, Height = 96, Margin = new Thickness(0, 0, 0, 20) });
-            var t = Ui.T(update ? "Updating" : "Fabio\u2019s Windows Remixer", update ? 30 : 22, null, FontWeights.SemiBold); var d = Ui.T(update ? "Estimating the time left\u2026" : "Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); if (update) t.Margin = new Thickness(0, 0, 0, 22); else s.Children.Add(d);
+            var t = Ui.T(setup ? "Downloading" : update ? "Updating" : "Fabio\u2019s Windows Remixer", update ? 30 : 22, null, FontWeights.SemiBold); var d = Ui.T(update ? "Estimating the time left\u2026" : "Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); if (update) t.Margin = new Thickness(0, 0, 0, 22); else s.Children.Add(d);
             var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(6, wide * line) }; var bar = new Grid(); bar.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
             var pct = Ui.T(Math.Round(line * 100) + "%", 18, null, FontWeights.SemiBold); pct.HorizontalAlignment = HorizontalAlignment.Center; pct.Margin = new Thickness(0, 14, 0, 0); var button = new Button { Style = (Style)Application.Current.Resources["Small"], MinWidth = 110, HorizontalAlignment = HorizontalAlignment.Center };
             if (update) { s.Children.Add(pct); s.Children.Add(d); s.Children.Add(button); } Action<string> say = x => { button.Content = x; System.Windows.Automation.AutomationProperties.SetName(button, x); }; say("Cancel"); if (!old) button.Visibility = Visibility.Hidden;
@@ -242,13 +245,13 @@ namespace Remixer
                 long ms = time.ElapsedMilliseconds; if (fade == 0)
                 {
                     Raise(); if (complete) return; // until you press Okay
-                    double to = old ? goal : from + (1 - from) * Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); double more = (to - line) * 0.08; line += update ? Math.Min(more, 0.008) : more; // an update never runs ahead of the real work, and never jumps
-                    bool end = old ? gone : done >= Parts && line > 0.985 || ms > 12000; if (end && !old) line = 1; fill.Width = Math.Max(6, wide * line); pct.Text = Math.Round(line * 100) + "%";
-                    if (old && line >= Share - 0.002) button.Visibility = Visibility.Hidden; drawn = line; // in this order: see Fill
+                    double to = finish ? 1 : old ? goal : from + (1 - from) * Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); double more = (to - line) * 0.08; line += update ? Math.Min(more, 0.008) : more; // an update never runs ahead of the real work, and never jumps
+                    bool end = finish ? line > 0.985 : old ? gone : done >= Parts && line > 0.985 || ms > 12000; if (end && (!old || finish)) line = 1; fill.Width = Math.Max(6, wide * line); pct.Text = Math.Round(line * 100) + "%";
+                    if (old && line >= Share - 0.002) { button.Visibility = Visibility.Hidden; if (setup) t.Text = "Installing"; } drawn = line; // in this order: see Fill
                     // The new version needs about 4 seconds to start. The number only goes down.
                     if (!old) left = (int)Math.Max(1, 4 - ms / 1000); else if (ms > 600 && line > 0.01) left = (int)Math.Min(left, Math.Ceiling((Share - line) / line * ms / 1000) + 4);
                     if (update && line >= 0.95) d.Text = "Finishing up\u2026"; else if (update && left < 36000) d.Text = "Estimated time left: " + (left < 60 ? left + "s" : left / 60 + "m " + left % 60 + "s");
-                    if (end && update && !old) { complete = true; t.Text = "Update complete!"; d.Text = "You have the newest version."; say("Okay"); button.Style = (Style)Application.Current.Resources["Primary"]; button.IsDefault = true; button.Visibility = Visibility.Visible; clock.Interval = TimeSpan.FromMilliseconds(200); Native.ForceForeground(Handle); button.Focus(); }
+                    if (end && update && (!old || finish)) { complete = true; t.Text = setup ? "All done!" : "Update complete!"; d.Text = setup ? Core.AppName + " is installed." : "You have the newest version."; say("Okay"); button.Style = (Style)Application.Current.Resources["Primary"]; button.IsDefault = true; button.Visibility = Visibility.Visible; clock.Interval = TimeSpan.FromMilliseconds(200); Native.ForceForeground(Handle); button.Focus(); }
                     else if (end) fade = ms; return;
                 }
                 clock.Interval = TimeSpan.FromMilliseconds(16); double see = Math.Min(1, 1 - (ms - fade) / 450.0); if (see > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * see), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);

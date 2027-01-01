@@ -31,6 +31,7 @@ namespace Remixer
             // No 3D device: it saves memory and leaves the graphics chip to your game. Measured on GitHub's machine (no real graphics chip): scrolling Files took a third less processor time this way.
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
+            if (SetupWindow.IsSetup) return app.Run(new SetupWindow(true));
             if (args.Length > 0 && args[0] == "--uninstall")
             {
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown; bool quiet = args.Contains("--quiet"); if (!quiet && !Bars.Confirm(UninstallAsk, "Uninstall", true)) return 1;
@@ -50,6 +51,7 @@ namespace Remixer
             bool first; var m = new Mutex(true, "FabiosWindowsRemixerMain", out first);
             if (!first && args.Contains("--updated")) { try { first = m.WaitOne(8000); } catch (AbandonedMutexException) { first = true; } }
             if (!first) { var h = Native.FindWindow(null, Core.AppName); if (h != IntPtr.Zero) { if (Native.IsIconic(h)) Native.ShowWindow(h, 9); int pg; if (args.Length > 0 && args[0].StartsWith("--page=") && int.TryParse(args[0].Substring(7), out pg)) Native.PostMessage(h, Native.RegisterWindowMessage("FabiosWindowsRemixerPage"), (IntPtr)pg, IntPtr.Zero); Native.SetForegroundWindow(h); } return 0; }
+            if (SetupWindow.New && !args.Contains("--updated")) { app.ShutdownMode = ShutdownMode.OnExplicitShutdown; var hello = new SetupWindow(false); hello.ShowDialog(); if (!hello.Agreed) return 0; app.ShutdownMode = ShutdownMode.OnMainWindowClose; }
             Updater.CleanUp();
             // If the Dock was ever killed the hard way, give the taskbar back.
             if (!Core.BarsRunning) { try { Core.RestoreTaskbar(); } catch { } if (Core.Look[0].Applied) Core.StartBars(); }
@@ -57,7 +59,7 @@ namespace Remixer
             // Keep start-with-Windows pointing at this file, even if it was moved.
             if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart);
             app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, Core.AppName); };
-            var win = new MainWindow(args.FirstOrDefault()); win.ContentRendered += (s, e) => Boot.Ready(); app.Run(win);
+            var win = new MainWindow(args.FirstOrDefault()); app.MainWindow = win; win.ContentRendered += (s, e) => Boot.Ready(); app.Run(win);
             GC.KeepAlive(m); return 0;
         }
     }
@@ -405,6 +407,7 @@ namespace Remixer
         {
             Head("Task Manager", "Everything that runs now. Close what you don\u2019t need before you play.", true, null); lines.Clear(); status.Text = "Looking at what\u2019s running\u2026";
             parts = Group(); Row(Group(), "Free up memory now", "Apps you\u2019re not using give back what they don\u2019t need. They can be slow for a second when you go back to them.", Act("Free up", "Free up memory", () => { double got = -1; if (!busy) Work("Freeing up memory\u2026", () => { got = Core.FreeUp(); return null; }, null, () => { Tasks(); Dispatcher.BeginInvoke((Action)(() => { if (got >= 0) status.Text = got < 1048576 ? "There was nothing to free up." : Pc.Size(got) + " is free again."; })); }); }));
+            Row(Group(), "Keep idle apps small", "Apps you left open and don\u2019t use, like a browser behind your game, give their memory back by themselves. Works while the Dock is on. Roblox is never touched.", Kit.Switch("Keep idle apps small", () => Opt.Is("idle", "On"), v => { Opt.Set("idle", v ? "On" : "Off"); Core.ReloadBars(); }));
             Row(Group(), "Empty Windows\u2019 file cache", "Windows keeps files you used in memory. It fills up again as you use the PC. Needs admin.", Act("Empty", "Empty the file cache", () => { if (!busy) Work("Emptying the cache\u2026", Core.EmptyCache, "The file cache is empty.", Tasks); }));
             Row(Group(), "Biggest first", null, Kit.Choose("Sort by", cpuFirst ? "Processor" : "Memory", new[] { "Memory", "Processor" }, t => { cpuFirst = t == "Processor"; Tasks(); }));
             apps = Group(); rest = Ui.T("", 13, Ui.Dim); rest.Margin = new Thickness(18, 0, 18, 12); list.Children.Add(rest); Row(Group(), "The one from Windows", "With graphs, services and more.", Act("Open", "Open the Windows Task Manager", () => Core.Open("taskmgr.exe"))); Tasks();
