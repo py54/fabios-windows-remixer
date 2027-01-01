@@ -36,7 +36,7 @@ namespace Remixer
             // No 3D device: it saves memory and leaves the graphics chip to your game. Measured on GitHub's machine (no real graphics chip): scrolling Files took a third less processor time this way.
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
-            if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app, args.Contains("--boot"));
+            if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app, args.Contains("--updated") ? "finishing" : args.Contains("--boot") ? "startup" : null);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault(), args.Skip(2).FirstOrDefault())); }
 
             if (args.Length > 0 && args[0].StartsWith("--settings"))
@@ -46,6 +46,7 @@ namespace Remixer
                 app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Settings"); }; return app.Run(new SettingsWindow(key));
             }
 
+            if (args.Contains("--updated")) Boot.Begin("finishing");
             bool first; var m = new Mutex(true, "FabiosWindowsRemixerMain", out first);
             if (!first && args.Contains("--updated")) { try { first = m.WaitOne(8000); } catch (AbandonedMutexException) { first = true; } }
             if (!first) { var h = Native.FindWindow(null, Core.AppName); if (h != IntPtr.Zero) { if (Native.IsIconic(h)) Native.ShowWindow(h, 9); int pg; if (args.Length > 0 && args[0].StartsWith("--page=") && int.TryParse(args[0].Substring(7), out pg)) Native.PostMessage(h, Native.RegisterWindowMessage("FabiosWindowsRemixerPage"), (IntPtr)pg, IntPtr.Zero); Native.SetForegroundWindow(h); } return 0; }
@@ -56,7 +57,7 @@ namespace Remixer
             // Keep start-with-Windows pointing at this file, even if it was moved.
             if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart);
             app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, Core.AppName); };
-            app.Run(new MainWindow(args.FirstOrDefault()));
+            var win = new MainWindow(args.FirstOrDefault()); win.ContentRendered += (s, e) => Boot.Ready(); app.Run(win);
             GC.KeepAlive(m); return 0;
         }
     }
@@ -72,25 +73,14 @@ namespace Remixer
 
         static Color C(string s) { return (Color)ColorConverter.ConvertFromString(s); }
         static Brush Sheen(string top, string bottom) { var b = new LinearGradientBrush(C(top), C(bottom), 90); b.Freeze(); return b; }
-        static Brush Wash()
-        {
-            var g = new DrawingGroup(); var all = new RectangleGeometry(new Rect(0, 0, 100, 100));
-            g.Children.Add(new GeometryDrawing(new SolidColorBrush(C(Dark ? "#1C1C1F" : "#F2F2F7")), null, all));
-            Action<string, double, double, double> glow = (c, x, y, r) => { var k = C(c); g.Children.Add(new GeometryDrawing(new RadialGradientBrush(k, Color.FromArgb(0, k.R, k.G, k.B)) { Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = r, RadiusY = r }, null, all)); };
-            string t = Dark ? "38" : "30"; glow("#" + t + ((SolidColorBrush)Accent).Color.ToString().Substring(3), 0.0, 1.0, 0.8); glow("#" + t + "8E7BFF", 1.0, 0.0, 0.75);
-            // Painted once into a small picture. Working out the glows again for every frame made scrolling heavy.
-            var v = new DrawingVisual(); using (var c = v.RenderOpen()) { c.PushTransform(new ScaleTransform(2.56, 2.56)); c.DrawDrawing(g); } var pic = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32); pic.Render(v); pic.Freeze();
-            var b = new ImageBrush(pic) { Stretch = Stretch.Fill }; b.Freeze(); return b;
-        }
-
         public static void Init(Application app)
         {
             var v = Core.Read(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme");
             Dark = Opt.Is("theme", "Dark") || (!Opt.Is("theme", "Light") && v is int && (int)v == 0);
-            // Glass: see-through white panels over a soft wash of the icon's colours. Painted here, so it costs nothing and never turns black.
+            // Glass: white panels on plain grey. One accent colour, no glows or coloured tiles.
              Side = Pick("#80FFFFFF", "#26000000"); Card = Sheen(Dark ? "#1CFFFFFF" : "#F5FFFFFF", Dark ? "#12FFFFFF" : "#D9FFFFFF"); Line = Pick("#14000000", "#1FFFFFFF"); Solid = Pick("#F9F9FB", "#2C2C2E"); Raised = Pick("#FFFFFF", "#636366");
             Text = Pick("#1D1D1F", "#F5F5F7"); Dim = Pick("#5E5E63", "#AEAEB2"); var ac = Accents.ContainsKey(Opt.Get("colour")) ? Accents[Opt.Get("colour")] : Accents["Blue"]; Accent = Pick(ac[0], ac[1]); AccentText = Pick("#FFFFFF", "#FFFFFF"); Track = Pick("#C4C4CA", "#55555A"); Hover = Pick("#12000000", "#1FFFFFFF");
-            Bg = Wash();
+            Bg = Pick("#F2F2F7", "#1C1C1F");
             Logo = new BitmapImage(); Logo.BeginInit(); Logo.StreamSource = new MemoryStream(Core.Resource("logo.png")); Logo.CacheOption = BitmapCacheOption.OnLoad; Logo.EndInit(); Logo.Freeze();
             var x = Styles; foreach (var p in new Dictionary<string, Brush> { { "@Accent", Accent }, { "@AText", AccentText }, { "@Track", Track }, { "@Text", Text }, { "@Hover", Hover }, { "@Dim", Dim }, { "@Solid", Solid }, { "@Raised", Raised } }.OrderByDescending(k => k.Key.Length)) x = x.Replace(p.Key, p.Value.ToString());
             app.Resources = (ResourceDictionary)XamlReader.Parse(x);
@@ -171,11 +161,11 @@ namespace Remixer
             var hint = Ui.T("Search", 14, Ui.Dim); hint.IsHitTestVisible = false; hint.Margin = new Thickness(14, 0, 0, 0); hint.VerticalAlignment = VerticalAlignment.Center; box = new TextBox { FontSize = 14, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text, CaretBrush = Ui.Text, Padding = new Thickness(10, 6, 10, 6) }; AutomationProperties.SetName(box, "Search the app");
             var look = new Grid(); look.Children.Add(hint); look.Children.Add(box); var lb = new Border { Child = look, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(17), Margin = new Thickness(0, 0, 0, 10) }; DockPanel.SetDock(lb, Dock.Top); sp.Children.Add(lb);
             box.TextChanged += (s, e) => { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; if (busy) return; if (box.Text.Trim() != "") Search(box.Text.Trim()); else if (find != null) Show(page); };
-            var names = new[] { "Speed", "Startup apps", "Task Manager", "Settings", "Customize", "Undo", "Debloat" }; var icons = new[] { "bolt", "power", "rows", "sliders", "style", "undo", "trash" }; var tints = new[] { "#E8860C", "#23A047", "#5E5CE6", "#7C7C82", "#E0357A", "#1E9AAE", "#E5484D" };
+            var names = new[] { "Speed", "Startup apps", "Task Manager", "Settings", "Customize", "Undo", "Debloat" }; var icons = new[] { "bolt", "power", "rows", "sliders", "style", "undo", "trash" };
             navs.AddRange(new RadioButton[names.Length]);
             foreach (int i in new[] { 0, 6, 1, 2, 4, 3, 5 }) // page numbers are used by --page, so Debloat keeps the last one
             {
-                int n = i; var row = Glyph.Row(Glyph.Tile(icons[i], tints[i]), names[i]);
+                int n = i; var row = Glyph.Row(new Border { Child = Glyph.Of(icons[i], 18), Margin = new Thickness(3, 2, 11, 2) }, names[i]);
                 var r = new RadioButton { Style = (Style)FindResource("Nav"), Content = row, GroupName = "nav" }; AutomationProperties.SetName(r, names[i]);
                 r.Checked += (s, e) =>
                 {
@@ -226,20 +216,12 @@ namespace Remixer
 
         async void GetUpdate(Updater.Info i)
         {
-            busy = true; var cover = new Border { Background = Ui.Bg, Opacity = 0 }; var s = new StackPanel { Width = 300, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var card = new Border { Child = s, Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(28), Padding = new Thickness(36, 32, 36, 34), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; cover.Child = card;
-            s.Children.Add(new Image { Source = Ui.Logo, Width = 84, Height = 84, Margin = new Thickness(0, 0, 0, 16) });
-            var t = Ui.T("Downloading update\u2026", 19, null, FontWeights.SemiBold); var d = Ui.T("Version " + i.Version, 13, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 3, 0, 18); s.Children.Add(t); s.Children.Add(d);
-            var fill = new Border { Height = 10, CornerRadius = new CornerRadius(5), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 10 }; var bar = new Grid(); bar.Children.Add(new Border { Height = 10, CornerRadius = new CornerRadius(5), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
-            shell.Children.Add(cover); cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
+            busy = true; Boot.Begin("updating");
             try
             {
-                var show = Task.Delay(1200); // long enough to read, even on fast internet
-                await Task.Run(() => Updater.Install(i, p => Dispatcher.BeginInvoke((Action)(() => fill.Width = Math.Max(10, 300 * p))))); await show;
-                t.Text = "Restarting\u2026"; await Task.Run(() => { if (Core.BarsRunning) Core.StopBars(); });
-                Core.Open(Core.ExePath, "--updated"); Application.Current.Shutdown();
+                await Task.Run(() => { Updater.Install(i, Boot.Fill); if (Core.BarsRunning) Core.StopBars(); Boot.HandOver("--updated"); }); Application.Current.Shutdown();
             }
-            catch { shell.Children.Remove(cover); busy = false; version.Text += "\nCouldn\u2019t update. Check the internet."; Offer(false); }
+            catch { Boot.Stop(); busy = false; version.Text += "\nCouldn\u2019t update. Check the internet."; Offer(false); }
         }
 
         TextBlock Stat(int col, string label, bool byCpu, out TextBlock note)

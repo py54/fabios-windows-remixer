@@ -26,7 +26,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 
 ## What Fabio wants
 - Everything off until he turns it on. Switches act at once and can be undone.
-- Calm, Apple-like look: System Settings style sidebar with coloured icon tiles, soft glass cards, segmented controls, system-blue default. Simple and not confusing.
+- Calm, Apple-like look: sidebar with plain line icons in the text colour, plain grey background, white cards. Only one accent colour: no coloured icon tiles, no glows or gradients (Fabio finds that AI-looking), segmented controls, system-blue default. Simple and not confusing.
 - Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
 - Memory (private working set, like Task Manager), measured on GitHub: a window about 20 MB in use and 2 MB ten seconds after you leave it, the Dock about 4 MB at rest. `Ui.Rest`, `Ui.Busy` and `Ui.Idle` do that. Start still opens in about 80 ms after a rest, because it is made ahead of time. WPF can't run an open window in 10 MB.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
@@ -40,7 +40,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.0.13)
+## Where things stand (31 Dec 2026, version 1.0.14)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
@@ -79,3 +79,8 @@ Good to know:
 - Installed at `C:\Users\T490\FabiosWindowsRemixer\FabiosWindowsRemixer.exe` and pinned to the taskbar.
 - For about a minute after a release the app may still say "Up to date".
 - A session in the Claude desktop app sees its own private copy of most of HKCU, and so does an app started from it. To reach the real settings, open the app with `explorer.exe <path>`.
+- Hidden icons (1.0.14): `Tray` in `Shell.cs`. The Windows taskbar is shown for a moment, still see-through, and not set to slide away, because Windows empties it otherwise (measured); then its own list of hidden icons opens. `Tray.Busy` keeps the Dock from hiding it too early.
+- Dock like the Windows taskbar (1.0.14): a click on the app in front puts it down, middle click opens another, the menu lists the open windows, files dropped on an app open in it, files dropped on the Recycle Bin go there. Win+1 to Win+9 follow our Dock, Win+N opens our calendar.
+- Start search (1.0.14): sums (`StartMenu.Sum`), tools and paths you type, file search in Files (`--files <folder> <words>`), web search.
+- Still Windows' own, on purpose: Night light, hotspot, cast, second screen, clipboard history, Run, Task View and snapping. We only open them.
+- Updating screen (1.0.14): `Boot` in `Bars.cs`, full screen with bar and percent. The old version fills 0 to 80% (download, check, swap), starts the new one with `--updated` and stays until the new one's screen shows; that one fills the rest while it starts. Versions before 1.0.14 don't have the first half.

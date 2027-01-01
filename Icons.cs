@@ -40,10 +40,6 @@ namespace Remixer
             if (b != null) p.Stroke = b; else p.SetBinding(Shape.StrokeProperty, new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1) });
             return new Viewbox { Child = p, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         }
-        public static FrameworkElement Tile(string name, string colour)
-        {
-            return new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(7), Background = Ui.Pick(colour, colour), Child = Of(name, 17, Brushes.White, 2), Margin = new Thickness(0, 0, 11, 0) };
-        }
         public static StackPanel Row(FrameworkElement icon, string text)
         {
             var s = new StackPanel { Orientation = Orientation.Horizontal }; s.Children.Add(icon); s.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 }); return s;

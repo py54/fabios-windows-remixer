@@ -65,7 +65,7 @@ namespace Remixer
             new Link("Windows Update","update","updates"), new Link("About this PC","about","specs name version") };
     }
 
-    // The small icons of Discord, Steam and the like live on the Windows taskbar. It is shown for a moment, still fully see-through, because Windows only answers for a visible one.
+    // The small icons of Discord, Steam and the like live on the Windows taskbar. It is shown for a moment, still fully see-through, because Windows empties it while it is hidden or slid away.
     public static class Tray
     {
         public static volatile bool Busy;
@@ -74,7 +74,7 @@ namespace Remixer
             var h = Native.FindWindow("Shell_TrayWnd", null); if (h == IntPtr.Zero) return default(T); Busy = true;
             try
             {
-                if (!Bars.ShowTaskbar) Native.ShowWindow(h, 8); var l = new List<AutomationElement>();
+                if (!Bars.ShowTaskbar) { Native.SetTaskbarState(2); Native.ShowWindow(h, 8); } var l = new List<AutomationElement>();
                 for (int i = 0; i < 40 && l.Count == 0; i++) { try { l = AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.NormalButton")).Cast<AutomationElement>().ToList(); } catch { } if (l.Count == 0) Thread.Sleep(50); }
                 return use(l);
             }

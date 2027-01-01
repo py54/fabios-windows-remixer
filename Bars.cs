@@ -46,9 +46,9 @@ namespace Remixer
         // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
         static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; Boot.Step(); LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar && !Tray.Busy) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
 
-        public static int Run(Application app, bool boot)
+        public static int Run(Application app, string boot)
         {
-            bool first; var m = new Mutex(true, Core.BarsMutex, out first); if (!first) return 0; if (boot) Boot.Begin();
+            bool first; var m = new Mutex(true, Core.BarsMutex, out first); if (!first) return 0; if (boot != null) Boot.Begin(boot);
             if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart); // after an update the way to start can be a new one
             var stop = new EventWaitHandle(false, EventResetMode.ManualReset, Core.BarsStop); stop.Reset();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -67,7 +67,7 @@ namespace Remixer
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0); Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0); // 0xB: you let go of a window you moved
-            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Core.Open(Core.ExePath, "--bars"); return 0;
+            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Boot.HandOver("--bars --updated"); return 0;
         }
 
         static void LookForUpdate(DispatcherTimer upd)
@@ -84,10 +84,10 @@ namespace Remixer
             if (ask != null || found == null) return; var i = found; UpdateAsk card = null; Action shut = () => { ask.Close(); ask = null; };
             card = new UpdateAsk(i, () =>
             {
-                card.Say("Downloading version " + i.Version + "\u2026", false); ThreadPool.QueueUserWorkItem(_ =>
+                card.Say("Downloading version " + i.Version + "\u2026", false); Boot.Begin("updating"); ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    // Tick restarts the Dock, but not while a game fills the screen.
-                    try { Updater.Install(i, p => { }); updated = true; } catch { card.Dispatcher.BeginInvoke((Action)(() => card.Say("Couldn\u2019t update. Check the internet and try again.", true))); }
+                    // Tick restarts the Dock.
+                    try { Updater.Install(i, Boot.Fill); updated = true; } catch { Boot.Stop(); card.Dispatcher.BeginInvoke((Action)(() => card.Say("Couldn\u2019t update. Check the internet and try again.", true))); }
                 });
             }, shut); ask = new AskWindow(card); if (!full) ask.Show();
         }
@@ -144,7 +144,7 @@ namespace Remixer
             bool framed = Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16) & 0xC00000) == 0xC00000;
             bool nowFull = !desk && !framed && r.L <= 0 && r.T <= 0 && r.R >= w && r.B >= h && r.L > -32000 && !Native.IsIconic(fg);
             if (nowFull != full) { full = nowFull; keys.Set(!full); if (full) keys.OverDesktop(false); if (ask != null) { if (full) ask.Hide(); else ask.Show(); } if (full) { bar.Hide(); dock.Hide(); Ui.Rest(3); } else { Ui.Busy(); Ui.Rest(20); if (Opt.Is("bar", "Show")) { bar.Show(); bar.Raise(); } dock.Show(); dock.Raise(); LayDesk(); } }
-            if (full) return; if (updated) { restart = true; Application.Current.Shutdown(); return; }
+            if (updated) { restart = true; Application.Current.Shutdown(); return; } if (full) return;
             // On the desktop, and as you leave it: an icon you dropped goes into its cell. Not while a mouse button is down.
             bool was = onDesk; onDesk = cls == "Progman" || cls == "WorkerW"; if (!settling && (was && !onDesk || onDesk && tick % 7 == 3) && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) Icons.Run(() => { if (Desk.On) Desk.Lay(false); });
             if (!ShowTaskbar && !Tray.Busy) { var tray = Native.FindWindow("Shell_TrayWnd", null); if (Native.IsWindowVisible(tray)) Core.HideTaskbar(); }
@@ -205,22 +205,38 @@ namespace Remixer
     // Covers the old desktop while the new one is put together at sign-in, then fades away. It has a thread of its own, so its line keeps moving, and it leaves after 12 seconds whatever happens.
     public class Boot : BarWindow
     {
-        const int Parts = 4; static int done; public static void Step() { Interlocked.Increment(ref done); }
-        public static void Begin() { if (!Opt.Is("boot", "Show")) return; var t = new Thread(() => { try { new Boot().Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
-        readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade;
-        Boot()
+        const int Parts = 4; static int done; public static void Step() { Interlocked.Increment(ref done); } public static void Ready() { Interlocked.Exchange(ref done, Parts); }
+        // "startup" is the loading screen. An update uses two: "updating" in the old version, as far as Share, and "finishing" in the new one, for the rest.
+        const double Share = 0.8; static double goal, drawn; static volatile bool gone;
+        public static void Begin(string kind)
         {
-            Title = "Remixer startup"; Background = Ui.Bg; var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 320 }; Content = s; s.Children.Add(new Image { Source = Ui.Logo, Width = 96, Height = 96, Margin = new Thickness(0, 0, 0, 20) });
-            var t = Ui.T("Fabio\u2019s Windows Remixer", 22, null, FontWeights.SemiBold); var d = Ui.T("Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); s.Children.Add(d);
-            var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 6 }; var bar = new Grid(); bar.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
+            if (kind == "startup" && !Opt.Is("boot", "Show")) return; gone = false; goal = drawn = 0;
+            var t = new Thread(() => { try { new Boot(kind).Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
+        }
+        public static void Fill(double part) { goal = part * Share; } public static void Stop() { gone = true; }
+        // Starts the new version and stays until its screen covers this one, so the desktop never shows in between.
+        public static void HandOver(string args)
+        {
+            for (int i = 0; i < 80 && drawn < Share - 0.01; i++) Thread.Sleep(100);
+            Core.Open(Core.ExePath, args); for (int i = 0; i < 80 && !Native.IsWindowVisible(Native.FindWindow(null, "Remixer finishing")); i++) Thread.Sleep(100); Thread.Sleep(150);
+        }
+        readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade;
+        Boot(string kind)
+        {
+            bool old = kind == "updating", update = kind != "startup"; double from = line = kind == "finishing" ? Share : 0; int wide = update ? 420 : 320; if (update) Cursor = Cursors.None;
+            Title = "Remixer " + kind; Background = Ui.Bg; var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = wide }; Content = s; s.Children.Add(new Image { Source = Ui.Logo, Width = 96, Height = 96, Margin = new Thickness(0, 0, 0, 20) });
+            var t = Ui.T(update ? "Updating" : "Fabio\u2019s Windows Remixer", update ? 30 : 22, null, FontWeights.SemiBold); var d = Ui.T(update ? "Please keep your computer on." : "Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); s.Children.Add(d);
+            var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(6, wide * line) }; var bar = new Grid(); bar.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
+            var pct = Ui.T((int)(line * 100) + "%", 18, null, FontWeights.SemiBold); pct.HorizontalAlignment = HorizontalAlignment.Center; pct.Margin = new Thickness(0, 14, 0, 0); if (update) s.Children.Add(pct);
             var clock = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) }; clock.Tick += (o, e) =>
             {
                 long ms = time.ElapsedMilliseconds; if (fade == 0)
                 {
-                    double to = Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); line += (to - line) * 0.08; fill.Width = Math.Max(6, 320 * line); Raise();
-                    if (done >= Parts && line > 0.985 || ms > 12000) { fill.Width = 320; fade = ms; } return;
+                    double to = old ? goal : from + (1 - from) * Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); double more = (to - line) * 0.08; line += update ? Math.Min(more, 0.008) : more; // an update never runs ahead of the real work, and never jumps
+                    bool end = old ? gone : done >= Parts && line > 0.985 || ms > 12000; if (end && !old) line = 1; fill.Width = Math.Max(6, wide * line); pct.Text = Math.Round(line * 100) + "%"; drawn = line; Raise();
+                    if (end) fade = ms + (update && !old ? 500 : 0); return;
                 }
-                double left = 1 - (ms - fade) / 450.0; if (left > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * left), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+                double left = Math.Min(1, 1 - (ms - fade) / 450.0); if (left > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * left), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             }; clock.Start();
         }
         public override void Place() { Left = Top = 0; Width = SystemParameters.PrimaryScreenWidth; Height = SystemParameters.PrimaryScreenHeight; Native.SetWindowLong(Handle, -20, Native.GetWindowLong(Handle, -20) | 0x80000); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); Raise(); }
