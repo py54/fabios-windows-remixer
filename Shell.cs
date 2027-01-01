@@ -142,7 +142,7 @@ namespace Remixer
         protected Pop(double w, double h)
         {
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; Title = "Remixer " + GetType().Name; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); UseLayoutRounding = true;
-            Width = w + 32; Height = Math.Min(h + 32, SystemParameters.PrimaryScreenHeight - 60);
+            Width = w + 32; Height = Math.Min(h + 32, Ui.ScreenH - 60);
             // A soft shadow made of rings. A real blur is slow to draw.
             var dark = new byte[] { 34, 25, 17, 11, 6, 3 }; for (int i = 0; i < dark.Length; i++) root.Children.Add(new Border { Margin = new Thickness(14 - i * 2, 16 - i * 2, 14 - i * 2, 12 - i * 2), CornerRadius = new CornerRadius(28 + i * 2), BorderThickness = new Thickness(2.5), BorderBrush = new SolidColorBrush(Color.FromArgb(dark[i], 0, 0, 0)), IsHitTestVisible = false });
             Glass = new Border { Margin = new Thickness(16), CornerRadius = new CornerRadius(26), Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(20) };
@@ -205,7 +205,7 @@ namespace Remixer
         }
         protected override void Opening()
         {
-            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(20, SystemParameters.PrimaryScreenHeight - Height - Bars.DockHeight - 4);
+            Left = (Ui.ScreenW - Width) / 2; Top = Math.Max(20, Ui.ScreenH - Height - Bars.DockHeight - 4);
             hint.Text = Adding ? "Choose an app to add to the Dock" : "Search apps and settings"; Fill(); Load(() => Dispatcher.BeginInvoke((Action)Fill));
         }
         // Only a window that is on screen can take the keyboard. Before that, the app you clicked last time kept it and typing did nothing.
@@ -217,7 +217,7 @@ namespace Remixer
             if (a.Id.StartsWith("windows.immersivecontrolpanel", StringComparison.OrdinalIgnoreCase) && Opt.Is("settings", "Custom")) { Shut(); SettingsWindow.Go("wifi"); return; }
             Shut(); using (var k = Registry.CurrentUser.CreateSubKey(Used)) { var n = k.GetValue(a.Id); k.SetValue(a.Id, (n is int ? (int)n : 0) + 1); } Core.Open("explorer.exe", "shell:AppsFolder\\" + a.Id);
         }
-        static readonly int Px = (int)Math.Round(40 * Ui.Scale);
+        static int Px { get { return (int)Math.Round(40 * Ui.Scale); } }
         Button Tile(AppItem a)
         {
             var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.LowQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, Px, 4); // already the right size, so drawing it is cheap
@@ -271,7 +271,7 @@ namespace Remixer
     {
         public QuickPanel() : base(340, 330)
         {
-            SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
+            SizeToContent = SizeToContent.Height; Height = double.NaN; Left = Ui.ScreenW - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s; Glass.VerticalAlignment = VerticalAlignment.Top;
             var u = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 8) }; s.Children.Add(u);
             Big(u, "wifi", "Wi-Fi", "Networks", null, () => { Shut(); Toggle(() => new NetPop()); }); Big(u, "bluetooth", "Bluetooth", "Devices", null, () => { Shut(); SettingsWindow.Go("bluetooth"); });
             Big(u, "moon", "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
@@ -316,13 +316,13 @@ namespace Remixer
         DateTime month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); readonly System.Windows.Controls.Primitives.UniformGrid grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 }; readonly TextBlock head = Ui.T("", 15, null, FontWeights.SemiBold);
         public CalendarPop() : base(360, 400)
         {
-            SizeToContent = SizeToContent.Height; Height = double.NaN; Glass.VerticalAlignment = VerticalAlignment.Top; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s;
+            SizeToContent = SizeToContent.Height; Height = double.NaN; Glass.VerticalAlignment = VerticalAlignment.Top; Left = Ui.ScreenW - Width - 4; Top = 22; var s = new StackPanel(); Glass.Child = s;
             var now = Ui.T(DateTime.Now.ToString(Bars.TimeFormat), 34, null, FontWeights.SemiBold); s.Children.Add(now); s.Children.Add(Ui.T(DateTime.Now.ToString("dddd, MMMM d"), 14, Ui.Dim));
             var top = new DockPanel { Margin = new Thickness(0, 16, 0, 8), LastChildFill = false }; head.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(head);
             foreach (var x in new[] { 1, -1 }) { int n = x; var b = Pill(n > 0 ? "Next" : "Back", () => { month = month.AddMonths(n); Fill(); }); b.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); top.Children.Add(b); }
             s.Children.Add(top); s.Children.Add(grid); Fill();
             var nt = new DockPanel { Margin = new Thickness(0, 16, 0, 6), LastChildFill = false }; var nh = Ui.T("Notifications", 15, null, FontWeights.SemiBold); nh.VerticalAlignment = VerticalAlignment.Center; nt.Children.Add(nh); clear = Pill("Clear all", () => { Toasts.Clear(); Notes(new List<Toasts.Note>()); }); clear.Margin = new Thickness(0); clear.Visibility = Visibility.Collapsed; DockPanel.SetDock(clear, Dock.Right); nt.Children.Add(clear); s.Children.Add(nt);
-            s.Children.Add(new ScrollViewer { Content = notes, MaxHeight = Math.Max(120, Math.Min(300, SystemParameters.PrimaryScreenHeight - 560)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }); Read();
+            s.Children.Add(new ScrollViewer { Content = notes, MaxHeight = Math.Max(120, Math.Min(300, Ui.ScreenH - 560)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }); Read();
             var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; t.Tick += (o, e) => now.Text = DateTime.Now.ToString(Bars.TimeFormat); t.Start(); Closed += (o, e) => t.Stop();
         }
         readonly StackPanel notes = new StackPanel(); readonly Button clear;

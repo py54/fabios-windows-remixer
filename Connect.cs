@@ -214,7 +214,7 @@ namespace Remixer
     {
         public NetPop() : base(360, 420)
         {
-            SizeToContent = SizeToContent.Height; Height = double.NaN; Left = SystemParameters.PrimaryScreenWidth - Width - 4; Top = 22; Glass.VerticalAlignment = VerticalAlignment.Top; Glass.Padding = new Thickness(4, 8, 4, 14);
+            SizeToContent = SizeToContent.Height; Height = double.NaN; Left = Ui.ScreenW - Width - 4; Top = 22; Glass.VerticalAlignment = VerticalAlignment.Top; Glass.Padding = new Thickness(4, 8, 4, 14);
             var s = new StackPanel(); Glass.Child = s; s.Children.Add(new ScrollViewer { Content = new WifiView(false), MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
             var b = Pill("Wi-Fi settings", () => { Shut(); SettingsWindow.Go("wifi"); }); b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(16, 8, 0, 0); s.Children.Add(b);
         }

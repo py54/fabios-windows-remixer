@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.18.0")]
-[assembly: AssemblyFileVersion("1.0.18.0")]
+[assembly: AssemblyVersion("1.0.19.0")]
+[assembly: AssemblyFileVersion("1.0.19.0")]
 
 namespace Remixer
 {
@@ -665,6 +665,8 @@ namespace Remixer
         public static void RightClick(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(8, 0, 0, 0, (IntPtr)Ours); mouse_event(16, 0, 0, 0, (IntPtr)Ours); }
         [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool GetWorkArea(int a, int b, out RECT r, int f);
         public static RECT WorkArea { get { RECT r; GetWorkArea(0x30, 0, out r, 0); return r; } }
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint f); [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int kind, out uint x, out uint y);
+        public static uint MainDpi { get { uint x, y; return GetDpiForMonitor(MonitorFromPoint(new POINT(), 1), 0, out x, out y) == 0 ? x : 96; } }
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
@@ -691,7 +693,7 @@ namespace Remixer
             if (t != 0 && t != me && AttachThreadInput(me, t, true)) { SetForegroundWindow(h); AttachThreadInput(me, t, false); }
         }
         public delegate void WinEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
-        [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, WinEvent p, int pid, int thread, uint f);
+        [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, WinEvent p, int pid, int thread, uint f); [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
         [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int n);

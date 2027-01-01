@@ -8,7 +8,7 @@ namespace Remixer
 {
     // Lays the icons of the real Windows desktop out in a fixed number of columns and rows, so it looks the same on every screen.
     // It stays Windows' own desktop: right click, dragging and files work as always, and it costs no memory.
-    // shortcut: only the main screen, and right after changing the Windows text size it needs a new sign-in to measure right.
+    // shortcut: only the main screen, until someone wants icons laid out on a second one.
     public static class Desk
     {
         [ComImport, Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")] class ShellWindows { }

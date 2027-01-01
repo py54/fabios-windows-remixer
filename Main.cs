@@ -99,8 +99,10 @@ namespace Remixer
             app.Resources = (ResourceDictionary)XamlReader.Parse(x);
         }
 
-        public static readonly double Scale = ScreenScale();
-        static double ScreenScale() { using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96.0; }
+        // Of the main screen, right now. WPF's own SystemParameters keep the scale you signed in with, so a screen you plug in later came out wrong.
+        public static double Scale { get { return Native.MainDpi / 96.0; } }
+        public static double ScreenW { get { return Native.GetSystemMetrics(0) / Scale; } } public static double ScreenH { get { return Native.GetSystemMetrics(1) / Scale; } }
+        public static double WorkW { get { var a = Native.WorkArea; return (a.R - a.L) / Scale; } } public static double WorkH { get { var a = Native.WorkArea; return (a.B - a.T) / Scale; } }
 
         // Hands memory back when nothing of the app is in use. What comes back is still in RAM, so the next click costs a few milliseconds.
         static DispatcherTimer rest;
@@ -152,7 +154,7 @@ namespace Remixer
         public MainWindow(string start)
         {
             Title = Core.AppName; Icon = Ui.Logo; Width = 920; Height = 660; MinWidth = 760; MinHeight = 520;
-            MaxHeight = SystemParameters.WorkArea.Height + 14; if (Height > SystemParameters.WorkArea.Height) Height = SystemParameters.WorkArea.Height;
+            MaxHeight = Ui.WorkH + 14; if (Height > Ui.WorkH) Height = Ui.WorkH;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; WindowStyle = WindowStyle.None; Background = Ui.Bg;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); UseLayoutRounding = true;
             System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 44, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0) });

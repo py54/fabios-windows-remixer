@@ -3,14 +3,14 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class W {
- [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,IntPtr e);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,IntPtr e);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int i); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r);
 }
 "@
 Get-Process 'SystemProperties*' -ea 0 | Stop-Process -Force # GitHub's Windows sometimes opens with a message about its paging file, on top of everything
-[W]::SetProcessDPIAware() | Out-Null; mkdir shots -Force | Out-Null; $script:bad = 0; $exe = (Resolve-Path FabiosWindowsRemixer.exe).Path; $k = 'HKCU:\Software\FabiosWindowsRemixer'
+if ($env:PART -eq 'scale') { [W]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } else { [W]::SetProcessDPIAware() | Out-Null } mkdir shots -Force | Out-Null; $script:bad = 0; $exe = (Resolve-Path FabiosWindowsRemixer.exe).Path; $k = 'HKCU:\Software\FabiosWindowsRemixer'
 function Shot($n) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); try { $g.CopyFromScreen(0, 0, 0, 0, $i.Size) } catch { "shot failed: $_" }; $i.Save("$pwd\shots\$n.png"); "$n $($b.Width)x$($b.Height)" }
 function Check($n, $ok) { if ($ok) { "PASS $n" } else { "FAIL $n"; $script:bad++ } }
 function Click($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -m 300; [W]::mouse_event(2, 0, 0, 0, 0); [W]::mouse_event(4, 0, 0, 0, 0) }
@@ -24,6 +24,7 @@ function Flip($n) { $e = Ui $n $T::CheckBox; if ($e) { $e.SetFocus(); Start-Slee
 [W]::MoveWindow([W]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', [NullString]::Value), 0, 40, 1000, 560, $true) | Out-Null
 if ($env:PART -eq 'setup') { . ./test-setup.ps1; exit $script:bad }
 New-Item $k -Force | Out-Null # someone who has used the app before, so the welcome stays away
+if ($env:PART -eq 'scale') { . ./test-scale.ps1; exit $script:bad }
 if ($env:PART -eq 'boost') { . ./test-boost.ps1; exit $script:bad }
 if ($env:PART -eq 'settings') { . ./test-settings.ps1; exit $script:bad }
 if ($env:PART -in 'tasks', 'desk', 'dock', 'menu', 'start') { . ./test-desk.ps1; exit $script:bad }

@@ -33,7 +33,7 @@ namespace Remixer
         public FilesWindow(string start, string look4 = null)
         {
             if (!string.IsNullOrWhiteSpace(look4)) Loaded += (s, e) => Dispatcher.BeginInvoke((Action)(() => { find.Text = look4; Search(); }), DispatcherPriority.ApplicationIdle);
-            Width = Math.Min(1040, SystemParameters.WorkArea.Width - 20); Height = Math.Min(660, SystemParameters.WorkArea.Height - 20); MinWidth = 760; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterScreen; Icon = Ui.Logo; Grid main; StackPanel side; Chrome.Dress(this, 200, out side, out main);
+            Width = Math.Min(1040, Ui.WorkW - 20); Height = Math.Min(660, Ui.WorkH - 20); MinWidth = 760; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterScreen; Icon = Ui.Logo; Grid main; StackPanel side; Chrome.Dress(this, 200, out side, out main);
             sort = Core.Read(Registry.CurrentUser, Saved, "sort") as string ?? "Name"; desc = Core.Same(Core.Read(Registry.CurrentUser, Saved, "desc"), 1); tiles = Core.Same(Core.Read(Registry.CurrentUser, Saved, "tiles"), 1);
             var u = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); var std = new StackPanel(); side.Children.Add(Head("Places")); side.Children.Add(std); side.Children.Add(quick); side.Children.Add(drives);
             Place(std, "Home", u, "home"); Place(std, "Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "desktop"); Place(std, "Downloads", IOPath.Combine(u, "Downloads"), "download"); Place(std, "Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "doc");
