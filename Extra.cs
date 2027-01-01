@@ -85,7 +85,7 @@ namespace Remixer
         [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISessions { int GetCount(out int n); int GetSession(int i, [MarshalAs(UnmanagedType.IUnknown)] out object s); }
         [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISession { int GetState(out int s); int A(); int B(); int C(); int D(); int E(); int F(); int G(); int H(); int I(); int J(); int GetProcessId(out int pid); [PreserveSig] int IsSystemSounds(); }
         [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IVol { int SetMasterVolume(float v, ref Guid g); int GetMasterVolume(out float v); }
-        public class Player { public string Name; public double Now; public Action<double> Set; }
+        public class Player { public string Name, File; public double Now; public Action<double> Set; }
         public static List<Player> Players()
         {
             var l = new List<Player>(); try
@@ -95,7 +95,7 @@ namespace Remixer
                 {
                     object x; all.GetSession(i, out x); int pid, state; ((ISession)x).GetState(out state); if (state == 2) continue; ((ISession)x).GetProcessId(out pid); string path = pid == 0 ? null : Native.PathOf(pid); if (pid != 0 && path == null) continue;
                     var name = ((ISession)x).IsSystemSounds() == 0 || pid == 0 ? "Windows sounds" : MenuBar.NameOf(path, IntPtr.Zero); float v; var vol = (IVol)x; vol.GetMasterVolume(out v); Action<double> set = to => { var g = Guid.Empty; vol.SetMasterVolume((float)(to / 100), ref g); };
-                    var same = l.FirstOrDefault(p => p.Name == name); if (same != null) { var first = same.Set; same.Set = to => { first(to); set(to); }; } else l.Add(new Player { Name = name, Now = v * 100, Set = set });
+                    var same = l.FirstOrDefault(p => p.Name == name); if (same != null) { var first = same.Set; same.Set = to => { first(to); set(to); }; } else l.Add(new Player { Name = name, File = path == null ? null : System.IO.Path.GetFileName(path), Now = v * 100, Set = set });
                 }
             }
             catch { } return l.OrderBy(p => p.Name).ToList();

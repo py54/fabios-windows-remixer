@@ -26,7 +26,7 @@ namespace Remixer
     public static class Opt
     {
         const string Key = Core.AppKey + "\\Style";
-        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "menu", "Custom" }, { "autostart", "On" }, { "boot", "Show" }, { "appsort", "Biggest first" }, { "cells", "Medium" }, { "keys", "Custom" }, { "tray", "Show" }, { "idle", "Off" } };
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "menu", "Custom" }, { "autostart", "On" }, { "boot", "Show" }, { "appsort", "Biggest first" }, { "cells", "Medium" }, { "keys", "Custom" }, { "tray", "Show" }, { "idle", "Off" }, { "boost", "Off" } };
         // Kept in memory: the keyboard hook and the Dock ask many times a second.
         static readonly ConcurrentDictionary<string, string> known = new ConcurrentDictionary<string, string>();
         public static string Get(string n) { return known.GetOrAdd(n, k => Core.Read(Registry.CurrentUser, Key, k) as string ?? Default[k]); }

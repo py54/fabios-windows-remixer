@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.17.0")]
-[assembly: AssemblyFileVersion("1.0.17.0")]
+[assembly: AssemblyVersion("1.0.18.0")]
+[assembly: AssemblyFileVersion("1.0.18.0")]
 
 namespace Remixer
 {
@@ -126,6 +126,8 @@ namespace Remixer
         public static string Exe { get { return Target ?? ExePath; } }
 
         public static readonly List<Tweak> Speed = new List<Tweak> {
+            new Tweak { Id="boost", Title="Game boost", Desc="While a game is in front, other apps give their memory back and step aside, and the processor runs at full speed. All of it ends with the game. Music and voice chat keep working. Needs the Dock.", Recommended=true, Ops=new[] {
+                new RegOp(AppKey+"\\Style","boost","On") }, On=b => ReloadBars(), Off=b => ReloadBars() },
             new Tweak { Id="power", Title="Best performance power mode", Desc="Lets the processor run at full speed. Runs warmer and uses more battery.", Recommended=true,
                 Check=() => Native.GetPowerMode() == Native.BestPerformance,
                 On=b => { if (b.GetValue("mode") == null) b.SetValue("mode", Native.GetPowerMode().ToString()); Native.PowerSetActiveOverlayScheme(Native.BestPerformance); },
@@ -155,6 +157,13 @@ namespace Remixer
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","StartupBoostEnabled",0), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","BackgroundModeEnabled",0),
                 new RegOp("SOFTWARE\\Policies\\Google\\Chrome","BackgroundModeEnabled",0) } },
             new Tweak { Id="services", Title="Turn off usage reporting and offline maps", Desc="Two Windows services that games never need.", Recommended=true, Admin=true, Services=new[] { "DiagTrack","MapsBroker" } },
+            new Tweak { Id="ai", Title="Turn off Copilot, Recall and Click to Do", Desc="Windows\u2019 own AI helpers don\u2019t run or take pictures of your screen.", Recommended=true, Admin=true, Restart=true, Ops=new[] {
+                new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot","TurnOffWindowsCopilot",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI","DisableAIDataAnalysis",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI","DisableClickToDo",1) } },
+            new Tweak { Id="delivery", Title="Don\u2019t send updates to other PCs", Desc="Windows gets its updates only from Microsoft and keeps your internet free for your games.", Recommended=true, Admin=true, Ops=new[] {
+                new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization","DODownloadMode",0) } },
+            new Tweak { Id="index", Title="Stop reading files for search", Desc="Windows no longer goes through your files in the background. Its own search gets slower; search in our Files keeps working.", Admin=true, Services=new[] { "WSearch" } },
+            new Tweak { Id="reopen", Title="Don\u2019t reopen apps after a restart", Desc="Windows starts clean, without the apps from last time.", Recommended=true, Ops=new[] {
+                new RegOp("Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon","RestartApps",0) } },
             new Tweak { Id="storebg", Title="Block Store apps in the background", Desc="Fewer processes, but alarms and messages from Store apps won\u2019t arrive while they\u2019re closed.", Admin=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy","LetAppsRunInBackground",2) } },
             new Tweak { Id="svchost", Title="Group Windows services together", Desc="Cuts dozens of svchost processes after a restart. If one service crashes, its group goes too.", Admin=true, Restart=true, Ops=new[] {
@@ -314,7 +323,7 @@ namespace Remixer
         public static int Guard(int pid)
         {
             Native.Trim(); try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
-            if (!BarsRunning && Read(Registry.CurrentUser, AppKey, "TaskbarState") != null) RestoreTaskbar();
+            if (!BarsRunning) { Boost.PowerBack(); if (Read(Registry.CurrentUser, AppKey, "TaskbarState") != null) RestoreTaskbar(); }
             return 0;
         }
 
@@ -486,25 +495,6 @@ namespace Remixer
                 spent = next; asked = now; return d.Values.ToList();
             }
         }
-        // Background apps of this account hand back what they don't need right now; Windows reads it back when they do. Never the app in front, and never Roblox.
-        public static double FreeUp()
-        {
-            double was = Native.Memory().ullAvailPhys; int front, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out front);
-            foreach (var p in Native.Processes()) if (p.Session == mine && p.Pid != front && !p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) Native.Squeeze(p.Pid);
-            Thread.Sleep(1500); return Math.Max(0, Native.Memory().ullAvailPhys - was);
-        }
-        // "Keep idle apps small": the Dock calls this every 30 seconds. An app that did next to nothing since the last time, and isn't in front, gives its memory back.
-        static Dictionary<int, long> worked = new Dictionary<int, long>(); static string wasFront;
-        public static void Shrink()
-        {
-            int pid, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid); var all = Native.Processes(); var front = all.Where(p => p.Pid == pid).Select(p => p.Name).FirstOrDefault(); var next = new Dictionary<int, long>();
-            foreach (var p in all)
-            {
-                long was; next[p.Pid] = p.Time; if (p.Session != mine || p.Bytes < 20 << 20 || p.Name == front || p.Name == wasFront || p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) continue;
-                if (worked.TryGetValue(p.Pid, out was) && p.Time - was < 3000000) Native.Squeeze(p.Pid); // 0.3 seconds of work in 30
-            }
-            worked = next; wasFront = front;
-        }
         // The files Windows keeps in memory. Needs admin.
         public static string EmptyCache()
         {
@@ -577,7 +567,7 @@ namespace Remixer
         [DllImport("kernel32.dll")] static extern bool K32EnumProcesses([Out] int[] ids, int cb, out int used);
         public static int[] ProcessIds() { var a = new int[4096]; int n; return K32EnumProcesses(a, a.Length * 4, out n) ? a.Take(n / 4).ToArray() : new int[0]; }
         public static int ProcessCount() { return ProcessIds().Length; }
-        public struct Proc { public int Pid, Session; public string Name; public long Bytes, Time; }
+        public struct Proc { public int Pid, Session; public string Name; public long Bytes, Full, Time; }
         [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr buf, int size, out int need);
         // Bytes is the same number Task Manager shows. The offsets are those of 64-bit Windows, and Windows 11 has no other.
         public static List<Proc> Processes()
@@ -587,7 +577,7 @@ namespace Remixer
                 while (NtQuerySystemInformation(5, b, size, out need) == unchecked((int)0xC0000004)) { Marshal.FreeHGlobal(b); b = IntPtr.Zero; size = need + 65536; b = Marshal.AllocHGlobal(size); }
                 for (var p = b; ;)
                 {
-                    int len = Marshal.ReadInt16(p, 56); l.Add(new Proc { Bytes = Marshal.ReadInt64(p, 8), Time = Marshal.ReadInt64(p, 40) + Marshal.ReadInt64(p, 48), Name = len == 0 ? "Idle" : Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, 64), len / 2), Pid = (int)Marshal.ReadInt64(p, 80), Session = Marshal.ReadInt32(p, 100) });
+                    int len = Marshal.ReadInt16(p, 56); l.Add(new Proc { Bytes = Marshal.ReadInt64(p, 8), Full = Marshal.ReadInt64(p, 144), Time = Marshal.ReadInt64(p, 40) + Marshal.ReadInt64(p, 48), Name = len == 0 ? "Idle" : Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, 64), len / 2), Pid = (int)Marshal.ReadInt64(p, 80), Session = Marshal.ReadInt32(p, 100) });
                     int step = Marshal.ReadInt32(p); if (step == 0) break; p += step;
                 }
             }
@@ -617,8 +607,8 @@ namespace Remixer
         [StructLayout(LayoutKind.Sequential)] struct PMC { public int cb, faults; public IntPtr peakWs, ws, qpp, qp, qpnp, qnp, pagefile, peakPagefile; }
         [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, out PMC c, int cb);
 
-        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int pid);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int pid);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder s, ref int n);
         [DllImport("kernel32.dll")] static extern bool SetSystemFileCacheSize(IntPtr min, IntPtr max, int flags);
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();

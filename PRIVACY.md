@@ -15,7 +15,7 @@ In short: Fabio's Windows Remixer doesn't collect data about you. There is no ac
 
 All of this stays on your PC. It is used to show you something or to do what you asked, and it is not sent to anyone.
 
-- The list of installed and running apps, their windows, and how much memory and processor they use.
+- The list of installed and running apps, the games Windows has noticed, their windows, and how much memory and processor they use.
 - Files and folders, when you use Files, search or the storage cleaner.
 - Your notifications, if you allow it, to show them in our list.
 - Wi-Fi networks and Bluetooth devices near you. Windows needs the Location permission for the Wi-Fi list. The app doesn't work out where you are. A Wi-Fi password you type goes to Windows, and the app doesn't keep it.

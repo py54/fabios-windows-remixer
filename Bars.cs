@@ -65,11 +65,11 @@ namespace Remixer
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => { bar.Place(); dock.Place(); if (ask != null) ask.Place(); LayDesk(); }));
             // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
             var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
-            var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) }; idle.Tick += (s, e) => { if (Opt.Is("idle", "On")) ThreadPool.QueueUserWorkItem(_ => { try { Core.Shrink(); } catch { } }); }; idle.Start();
+            var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) }; idle.Tick += (s, e) => { bool f = full; ThreadPool.QueueUserWorkItem(_ => { try { Boost.Look(f); } catch { } }); }; idle.Start(); try { Boost.PowerBack(); } catch { }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0); Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0); // 0xB: you let go of a window you moved
-            app.Run(); GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Boot.HandOver("--bars --updated"); return 0;
+            app.Run(); try { Boost.End(); } catch { } GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Boot.HandOver("--bars --updated"); return 0;
         }
 
         static void LookForUpdate(DispatcherTimer upd)

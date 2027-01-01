@@ -25,7 +25,7 @@ These terms are for Fabio's Windows Remixer and its setup ("the app"), made by F
 
 ## Other companies
 
-- The app is not made, checked or supported by Microsoft, Apple, Google, Roblox or GitHub. Windows is a trademark of Microsoft. Other names belong to their owners.
+- The app is not made, checked or supported by Microsoft, Apple, Google, GitHub or the maker of any game. Windows is a trademark of Microsoft. Other names belong to their owners.
 - Downloads come from GitHub, which has its own terms.
 
 ## Changes and stopping
