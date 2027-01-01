@@ -46,8 +46,9 @@ namespace Remixer
             if (bar != null) { Native.ReleaseTop(bar.Handle); bar.Close(); dock.Close(); }
             full = false; built = Ui.Scale; bar = new MenuBar(); dock = new DockBar(); bar.Offer(found != null); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
         }
+        static readonly List<IntPtr> hooks = new List<IntPtr>();
         // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
-        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; Boot.Step(); LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar && !Tray.Busy) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
+        static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; Boot.Step(); LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar && !Tray.Busy) Core.HideTaskbar(); }; hooks.Add(Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0)); }
 
         public static int Run(Application app, string boot)
         {
@@ -58,7 +59,8 @@ namespace Remixer
             ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
             var reload = new EventWaitHandle(false, EventResetMode.AutoReset, Core.BarsReload);
             ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Opt.Reread(); Core.OpenFolders(Opt.Is("files", "Custom")); Ui.Init(app); StartMenu.Forget(); Build(); tick = 0; StartMenu.Prepare(); })), null, -1, false);
-            app.Exit += (s, e) => { ShowTaskbar = true; keys.Set(false); // or Watch would hide the taskbar again as we bring it back
+            app.Exit += (s, e) => { ShowTaskbar = true; hooks.Add(sizes); foreach (var x in hooks) Native.UnhookWinEvent(x); // Windows calling into an app that is halfway gone makes it crash
+                 keys.Set(false); // or Watch would hide the taskbar again as we bring it back
                  Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
@@ -70,7 +72,7 @@ namespace Remixer
             var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) }; idle.Tick += (s, e) => { bool f = full; ThreadPool.QueueUserWorkItem(_ => { try { Boost.Look(f); } catch { } }); }; idle.Start(); try { Boost.PowerBack(); } catch { }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
-            front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0); Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0); // 0xB: you let go of a window you moved
+            front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; hooks.Add(Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0)); hooks.Add(Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0)); // 0xB: you let go of a window you moved
             app.Run(); try { Boost.End(); } catch { } GC.KeepAlive(m); GC.KeepAlive(reload); m.Dispose(); if (restart) Boot.HandOver("--bars --updated"); return 0;
         }
 

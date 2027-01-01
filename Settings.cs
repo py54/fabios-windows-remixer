@@ -426,7 +426,7 @@ namespace Remixer
             var b = System.Windows.Forms.SystemInformation.PowerStatus; var g = Group(); if (b.BatteryLifePercent <= 1) Kit.Row(g, "Battery", Math.Round(b.BatteryLifePercent * 100) + "%" + (b.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online ? ", plugged in" : b.BatteryLifeRemaining > 0 ? ", about " + b.BatteryLifeRemaining / 3600 + " h " + b.BatteryLifeRemaining / 60 % 60 + " min left" : "")); else Kit.Row(g, "Battery", "This PC has none.");
             Head("When you\u2019re away"); g = Group(); var steps = new[] { 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 120, 180, 300, 0 };
             foreach (var sleep in new[] { false, true }) foreach (var ac in new[] { false, true }) { bool s = sleep, a = ac; int v = Pc.Idle(s, a); if (v < 0) continue; Kit.Row(g, s ? "Sleep after" : "Turn the screen off after", a ? "Plugged in" : "On battery", Kit.Choose((s ? "Sleep" : "Screen off") + (a ? ", plugged in" : ", on battery"), Minutes(v), steps.Select(Minutes), t => { var m = steps.First(x => Minutes(x) == t); Task.Run(() => Pc.SetIdle(s, a, m)); status.Text = "Saved."; })); }
-            if (More.Mode != null) { Head("Speed or battery"); Kit.Row(Group(), "Power mode", null, Kit.Choose("Power mode", More.Mode, More.Modes, t => More.Mode = t)); } Rest("Battery saver", "ms-settings:powersleep", "Battery use for each app", "ms-settings:batterysaver-usagedetails");
+            if (More.Mode != null) { Head("Speed or battery"); g = Group(); if (More.Saving) More.SavingRow(g); Kit.Row(g, "Power mode", null, Kit.Choose("Power mode", More.Mode, More.Modes, t => More.Mode = t)); } Rest("Battery saver", "ms-settings:powersleep", "Battery use for each app", "ms-settings:batterysaver-usagedetails");
         }
 
         void StoragePage()

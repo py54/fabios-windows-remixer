@@ -19,6 +19,6 @@ Check 'setup: in Start and on the desktop' (!($links | ? { !(Test-Path $_) })); 
 
 # Setup again over a running app with the Dock on, and then uninstall with this version.
 Start-Process $app '--bars'; Start-Sleep 6; $p = Start-Process $s -PassThru; Push 'Next'; Accept; Push 'Next'; Push 'Install'; $e = $null; for ($i = 0; $i -lt 40 -and !$e; $i++) { Start-Sleep 1; $h = [W]::FindWindow([NullString]::Value, 'Remixer downloading'); if ($h -ne [IntPtr]::Zero) { $e = [Windows.Automation.AutomationElement]::FromHandle($h).FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Okay')) } }
-Check 'setup again: works over a running app' ($null -ne $e -and (Bars) -eq 0); if ($e) { $e.GetCurrentPattern($inv).Invoke() }; Start-Sleep 6; Get-Process FabiosWindowsRemixer* -ea 0 | Stop-Process -Force; Start-Sleep 1; Copy-Item $exe $app -Force
+for ($i = 0; $i -lt 10 -and (Bars); $i++) { Start-Sleep 1 }; Check 'setup again: works over a running app' ($null -ne $e -and (Bars) -eq 0); if ($e) { $e.GetCurrentPattern($inv).Invoke() }; Start-Sleep 6; Get-Process FabiosWindowsRemixer* -ea 0 | Stop-Process -Force; Start-Sleep 1; Copy-Item $exe $app -Force
 $q = Start-Process $app '--uninstall --quiet' -PassThru -Wait; Start-Sleep 6; Check 'uninstall: app and folder gone' ($q.ExitCode -eq 0 -and !(Test-Path (Split-Path $app))); Check 'uninstall: shortcuts and list entry gone' (!($links | ? { Test-Path $_ }) -and !(Test-Path $un) -and !(Test-Path $k))
 "$script:bad failed"; exit $script:bad

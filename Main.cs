@@ -330,7 +330,7 @@ namespace Remixer
         // What really gives memory back: other accounts, apps that start by themselves, apps left open, and a restart.
         void FreeRows()
         {
-            Title2("Free up memory"); var g = Group(); Row(g, "Looking at what uses it\u2026", null);
+            if (More.Saving) { Title2("Processor"); More.SavingRow(Group()); } Title2("Free up memory"); var g = Group(); Row(g, "Looking at what uses it\u2026", null);
             Task.Run(() => new { others = Native.OtherSessions(), start = Core.ListStartup().Where(i => i.Enabled && i.Hint != "Keep on").ToList(), apps = Core.ListApps() }).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() =>
             {
                 if (page != 0 || find != null || !list.Children.Contains((UIElement)g.Parent)) return; g.Children.Clear(); if (t.IsFaulted) { Row(g, "Couldn\u2019t look at what uses it", "Open this page again to retry."); return; }

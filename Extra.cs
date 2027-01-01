@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -59,6 +60,18 @@ namespace Remixer
         // ---- Power mode
         [DllImport("powrprof.dll")] static extern int PowerGetEffectiveOverlayScheme(out Guid g); [DllImport("powrprof.dll")] static extern int PowerSetActiveOverlayScheme(Guid g);
         static readonly Dictionary<string, Guid> modes = new Dictionary<string, Guid> { { "Long battery life", new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a") }, { "Balanced", Guid.Empty }, { "Best performance", new Guid("ded574b5-45a0-4f42-8737-46345c09c238") } };
+        // Windows' Energy saver, which can also be on while plugged in. It overrules the power mode you chose: measured on a T490, the processor then stays near 1 GHz. Windows has no way for an app to switch it off.
+        delegate uint PowerNote(IntPtr context, uint type, IntPtr setting); [StructLayout(LayoutKind.Sequential)] struct NOTE { public PowerNote Call; public IntPtr Context; }
+        [DllImport("powrprof.dll")] static extern uint PowerSettingRegisterNotification(ref Guid g, uint flags, ref NOTE n, out IntPtr h); [DllImport("powrprof.dll")] static extern uint PowerSettingUnregisterNotification(IntPtr h);
+        public static bool Saving
+        {
+            get
+            {
+                int now = -1; var id = new Guid("550E8400-E29B-41D4-A716-446655440000"); var n = new NOTE { Call = (c, t, s) => { Interlocked.Exchange(ref now, Marshal.ReadInt32(s, 20)); return 0; } }; IntPtr h; // it answers with the state of now right away
+                try { if (PowerSettingRegisterNotification(ref id, 2, ref n, out h) != 0) return false; for (int i = 0; i < 20 && now < 0; i++) Thread.Sleep(5); PowerSettingUnregisterNotification(h); GC.KeepAlive(n.Call); } catch (EntryPointNotFoundException) { } return now > 0;
+            }
+        }
+        public static void SavingRow(Panel g) { Kit.Row(g, "Energy saver holds your processor back", "Windows follows it instead of your power mode. Set Energy saver to Off on the page that opens.", Kit.Small("Open", "Open the Energy saver setting", () => Core.Open("ms-settings:batterysaver"))); }
         public static IEnumerable<string> Modes { get { return modes.Keys; } }
         public static string Mode { get { try { Guid g; if (PowerGetEffectiveOverlayScheme(out g) == 0) return modes.Where(m => m.Value == g).Select(m => m.Key).FirstOrDefault() ?? "Balanced"; } catch { } return null; } set { PowerSetActiveOverlayScheme(modes[value]); } }
 
