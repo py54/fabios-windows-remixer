@@ -95,6 +95,46 @@ namespace Remixer
         public static double KeyRepeat { get { return Math.Round(Read(0x0A) * 100 / 31.0); } set { Set(0x0B, (int)Math.Round(value * 31 / 100), IntPtr.Zero, 3); } }
         public static int KeyDelay { get { return Read(0x16); } set { Set(0x17, value, IntPtr.Zero, 3); } }
 
+        [DllImport("user32.dll")] static extern int GetDoubleClickTime();
+        public static readonly Dictionary<string, int> DoubleClicks = new Dictionary<string, int> { { "Slow", 800 }, { "Normal", 500 }, { "Fast", 300 } };
+        public static string Nearest(Dictionary<string, int> d, int v) { return d.OrderBy(x => Math.Abs(x.Value - v)).First().Key; }
+        public static int DoubleClick { get { return GetDoubleClickTime(); } set { Set(0x20, value, IntPtr.Zero, 3); } }
+        public static bool Snap { get { return Read(0x5F) > 0; } set { Set(0x60, value ? 1 : 0, IntPtr.Zero, 3); } }
+        public static bool Shadow { get { return Read(0x101A) > 0; } set { Set(0x101B, 0, (IntPtr)(value ? 1 : 0), 3); } }
+        public static bool Trail { get { return Read(0x5E) > 1; } set { Set(0x5D, value ? 7 : 0, IntPtr.Zero, 3); } }
+        public static bool Vanish { get { return Read(0x1020) > 0; } set { Set(0x1021, 0, (IntPtr)(value ? 1 : 0), 3); } }
+        public static bool Sonar { get { return Read(0x101C) > 0; } set { Set(0x101D, 0, (IntPtr)(value ? 1 : 0), 3); } }
+
+        // ---- Cursor. A style is a list of 17 files in the order Windows keeps them in.
+        const string CursorKey = "Control Panel\\Cursors";
+        static readonly string[] Shapes = { "Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person" };
+        public static readonly Dictionary<string, int> PointerSizes = new Dictionary<string, int> { { "Normal", 32 }, { "Medium", 48 }, { "Large", 64 }, { "Extra large", 96 }, { "Huge", 128 } };
+        public static Dictionary<string, string> Pointers()
+        {
+            var d = new Dictionary<string, string>(); foreach (var x in new[] { "White|Windows Aero", "Black|Windows Black", "Inverted|Windows Inverted" }) { var p = x.Split('|'); var v = Core.Read(Registry.LocalMachine, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes", p[1]) as string; if (v != null) d[p[0]] = v; }
+            // Windows makes these files when you pick a colour of your own.
+            var own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft\\Windows\\Cursors\\"); if (File.Exists(own + "arrow_eoa.cur")) d["Your colour"] = string.Join(",", "arrow helpsel busy wait cross ibeam pen unavail ns ew nwse nesw move up link pin person".Split(' ').Select(n => own + n + "_eoa.cur"));
+            using (var k = Registry.CurrentUser.OpenSubKey(CursorKey + "\\Schemes")) if (k != null) foreach (var n in k.GetValueNames()) { var v = k.GetValue(n) as string; if (n != "" && v != null) d[n] = v; } // ones you added yourself
+            return d;
+        }
+        public static string PointerNow(Dictionary<string, string> all)
+        {
+            var now = Core.Read(Registry.CurrentUser, CursorKey, "Arrow") as string; if (string.IsNullOrEmpty(now)) return "White";
+            return all.Where(x => string.Equals(Environment.ExpandEnvironmentVariables(x.Value.Split(',')[0]), now, StringComparison.OrdinalIgnoreCase)).Select(x => x.Key).FirstOrDefault() ?? "Custom";
+        }
+        public static void SetPointer(string name, string files)
+        {
+            var f = files.Split(','); var scheme = name == "Black" || name == "Inverted" ? "Windows " + name : name == "White" || name == "Your colour" ? "Windows Aero" : name;
+            using (var k = Registry.CurrentUser.CreateSubKey(CursorKey)) { k.SetValue("", scheme); k.SetValue("Scheme Source", scheme == name ? 1 : 2); for (int i = 0; i < Shapes.Length; i++) k.SetValue(Shapes[i], i < f.Length ? f[i] : "", RegistryValueKind.ExpandString); }
+            Set(0x57, 0, IntPtr.Zero, 3);
+        }
+        // 0x2029 is what Windows' own Settings app sends; Microsoft doesn't document it.
+        public static int PointerSize
+        {
+            get { return Core.Read(Registry.CurrentUser, CursorKey, "CursorBaseSize") as int? ?? 32; }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(CursorKey)) k.SetValue("CursorBaseSize", value); using (var k = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Accessibility")) k.SetValue("CursorSize", (value - 32) / 16 + 1); Set(0x2029, 0, (IntPtr)value, 1); }
+        }
+
         // ---- Screen off and sleep, in minutes. 0 = never.
         [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr r, out IntPtr g);
         [DllImport("powrprof.dll")] static extern uint PowerReadACValueIndex(IntPtr r, IntPtr s, ref Guid sub, ref Guid set, out uint v);
@@ -173,6 +213,56 @@ namespace Remixer
         }
     }
 
+    // The storage cleaner. Only these places, and never your own files.
+    public static class Cleaner
+    {
+        public class Spot { public string Name, Info; public string[] Dirs; public bool Temp; }
+        const string Old = ".remixer-old";
+        public static List<Spot> Spots()
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); var web = new List<string>();
+            foreach (var b in new[] { "Google\\Chrome", "Microsoft\\Edge" }) try { foreach (var p in Directory.GetDirectories(Path.Combine(local, b, "User Data"))) web.AddRange(new[] { "Cache", "Code Cache", "GPUCache" }.Select(c => Path.Combine(p, c))); } catch { }
+            var l = new List<Spot> {
+                new Spot { Name = "Temporary files", Info = "What apps left behind and nothing touched for two days.", Temp = true, Dirs = new[] { Path.Combine(local, "Temp") } },
+                new Spot { Name = "Crash reports", Info = "Copies of apps that crashed.", Dirs = new[] { Path.Combine(local, "CrashDumps") } },
+                new Spot { Name = "Browser cache", Info = "Chrome and Edge. Close them first. You stay signed in, and pages load a bit slower once.", Dirs = web.ToArray() },
+                new Spot { Name = "Downloads of coding tools", Info = "Gradle, npm, pip, uv and NuGet. They download again what a project needs, so the next build takes longer and needs internet.", Dirs = new[] { Path.Combine(home, ".gradle\\caches"), Path.Combine(local, "npm-cache"), Path.Combine(local, "pip\\cache"), Path.Combine(local, "uv\\cache"), Path.Combine(local, "NuGet\\v3-cache") } } };
+            return l.Where(s => s.Temp || s.Dirs.Any(d => Directory.Exists(d) || Directory.Exists(d + Old))).ToList();
+        }
+        // Adds up a file or folder, or deletes it. Links are never followed. Created counts too: unpacked files carry old dates.
+        // shortcut: paths over 260 characters are skipped and stay, turn on long paths in an app manifest if that leaves much behind
+        static long Walk(FileSystemInfo x, bool delete, ref DateTime newest)
+        {
+            long n = 0; try
+            {
+                var d = x as DirectoryInfo; bool link = (x.Attributes & FileAttributes.ReparsePoint) != 0; if (!link && x.LastWriteTime > newest) newest = x.LastWriteTime; if (!link && x.CreationTime > newest) newest = x.CreationTime;
+                if (d != null && !link) foreach (var y in d.GetFileSystemInfos()) n += Walk(y, delete, ref newest);
+                long own = d == null && !link ? ((FileInfo)x).Length : 0; if (delete) { if ((x.Attributes & FileAttributes.ReadOnly) != 0) x.Attributes &= ~FileAttributes.ReadOnly; x.Delete(); } n += own;
+            }
+            catch { } return n;
+        }
+        static List<FileSystemInfo> Items(Spot s, out long bytes)
+        {
+            var l = new List<FileSystemInfo>(); bytes = 0; foreach (var dir in s.Dirs) try
+                {
+                    var all = s.Temp ? new DirectoryInfo(dir).GetFileSystemInfos() : new[] { dir, dir + Old }.Where(Directory.Exists).Select(p => (FileSystemInfo)new DirectoryInfo(p));
+                    foreach (var x in all) { if ((x.Attributes & FileAttributes.ReparsePoint) != 0) continue; var newest = DateTime.MinValue; long n = Walk(x, false, ref newest); if (s.Temp && newest > DateTime.Now.AddDays(-2)) continue; l.Add(x); bytes += n; }
+                }
+                catch { } return l;
+        }
+        public static long Measure(Spot s) { long n; Items(s, out n); return n; }
+        // A folder is renamed first. Windows refuses that while anything in it is open, so an app that runs keeps all of it.
+        public static long Clean(Spot s, out int busy)
+        {
+            long freed = 0, n; busy = 0; var t = DateTime.MinValue; foreach (var x in Items(s, out n))
+            {
+                var d = x as DirectoryInfo; if (d != null && !d.Name.EndsWith(Old)) try { var to = d.FullName + Old; if (Directory.Exists(to)) Walk(new DirectoryInfo(to), true, ref t); d.MoveTo(to); } catch { busy++; continue; }
+                freed += Walk(x, true, ref t); x.Refresh(); if (x.Exists) busy++;
+            }
+            return freed;
+        }
+    }
+
     // Speakers and microphones, and which one Windows uses.
     public static class Sound
     {
@@ -202,10 +292,10 @@ namespace Remixer
     public class SettingsWindow : Window
     {
         public const string Name2 = "System Settings", Message = "FabiosWindowsRemixerSettings";
-        static readonly string[] Keys = { "wifi", "bluetooth", "display", "sound", "notifications", "power", "storage", "look", "apps", "accounts", "time", "mouse", "privacy", "update", "about" };
-        static readonly string[] Titles = { "Wi-Fi and internet", "Bluetooth and devices", "Display", "Sound", "Notifications", "Power and battery", "Storage", "Customize", "Apps", "Accounts", "Time and language", "Mouse and keyboard", "Privacy and security", "Windows Update", "About this PC" };
-        static readonly string[] Icons2 = { "wifi", "bluetooth", "desktop", "sound", "bell", "bolt", "drive", "style", "grid", "person", "clock", "mouse", "lock", "undo", "pc" };
-        static readonly string[] Tints = { "#0A84FF", "#0A6CFF", "#5E5CE6", "#E0357A", "#E5484D", "#23A047", "#7C7C82", "#1E9AAE", "#0A84FF", "#7C7C82", "#E8860C", "#7C7C82", "#23A047", "#0A84FF", "#7C7C82" };
+        static readonly string[] Keys = { "wifi", "bluetooth", "display", "sound", "notifications", "power", "storage", "look", "apps", "accounts", "time", "mouse", "ease", "privacy", "update", "more", "about" };
+        static readonly string[] Titles = { "Wi-Fi and internet", "Bluetooth and devices", "Display", "Sound", "Notifications", "Power and battery", "Storage", "Customize", "Apps", "Accounts", "Time and language", "Mouse and keyboard", "Accessibility", "Privacy and security", "Windows Update", "More Windows settings", "About this PC" };
+        static readonly string[] Icons2 = { "wifi", "bluetooth", "desktop", "sound", "bell", "bolt", "drive", "style", "grid", "person", "clock", "mouse", "person", "lock", "undo", "sliders", "pc" };
+        static readonly string[] Tints = { "#0A84FF", "#0A6CFF", "#5E5CE6", "#E0357A", "#E5484D", "#23A047", "#7C7C82", "#1E9AAE", "#0A84FF", "#7C7C82", "#E8860C", "#7C7C82", "#0A6CFF", "#23A047", "#0A84FF", "#7C7C82", "#7C7C82" };
         public static void Go(string key) { if (key == "look") Core.Open(Core.Exe, "--page=4"); else Core.Open(Core.Exe, "--settings=" + key); }
 
         readonly StackPanel list = new StackPanel { Margin = new Thickness(28, 0, 18, 24) }; readonly TextBlock title, status; readonly List<RadioButton> navs = new List<RadioButton>(); Action stopLooking; int page = -1;
@@ -238,7 +328,8 @@ namespace Remixer
         StackPanel Group() { return Kit.Group(list); }
         void Slide(Panel g, string name, Func<double> get, Action<double> set) { var x = Hardware.Slider(name, get, set, 320); x.Margin = new Thickness(18, 10, 18, 10); g.Children.Add(x); }
         // The few things only Windows itself can change.
-        void Rest(params string[] nameAndUri) { Head("Only in Windows itself"); var g = Group(); for (int i = 0; i < nameAndUri.Length; i += 2) { var uri = nameAndUri[i + 1]; Kit.Row(g, nameAndUri[i], null, Kit.Small("Open", "Open " + nameAndUri[i], () => Core.Open(uri))); } }
+        void Rest(params string[] nameAndUri) { Links("Only in Windows itself", nameAndUri); }
+        void Links(string head, params string[] nameAndUri) { Head(head); var g = Group(); for (int i = 0; i < nameAndUri.Length; i += 2) { var uri = nameAndUri[i + 1]; Kit.Row(g, nameAndUri[i], null, Kit.Small("Open", "Open " + nameAndUri[i], () => Core.Open(uri))); } }
         // Reads something slow in the background and shows it if the page is still open.
         void Later<T>(Func<T> read, Action<T> show) { int p = page; Task.Run(read).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (p != page) return; if (t.IsFaulted) status.Text = "Windows didn\u2019t answer. Open this page again to retry."; else show(t.Result); }))); }
         static string Minutes(int m) { return m == 0 ? "Never" : m < 60 ? m + " min" : m == 60 ? "1 hour" : m % 60 == 0 ? m / 60 + " hours" : m + " min"; }
@@ -259,6 +350,11 @@ namespace Remixer
                 case "accounts": { var g = Group(); Kit.Row(g, Environment.UserName, "Signed in on " + Environment.MachineName); Rest("Your picture and details", "ms-settings:yourinfo", "Password, PIN and fingerprint", "ms-settings:signinoptions", "Email and accounts", "ms-settings:emailandaccounts", "Family and other people", "ms-settings:otherusers", "Backup", "ms-settings:backup"); break; }
                 case "time": TimePage(); break;
                 case "mouse": MousePage(); break;
+                case "ease": Rest("Text size", "ms-settings:easeofaccess-display", "Visual effects", "ms-settings:easeofaccess-visualeffects", "Magnifier", "ms-settings:easeofaccess-magnifier", "Colour filters", "ms-settings:easeofaccess-colorfilter", "Contrast themes", "ms-settings:easeofaccess-highcontrast", "Narrator", "ms-settings:easeofaccess-narrator", "Mono sound", "ms-settings:easeofaccess-audio", "Captions", "ms-settings:easeofaccess-closedcaptioning", "Sticky keys and on-screen keyboard", "ms-settings:easeofaccess-keyboard", "Move the mouse with the keyboard", "ms-settings:easeofaccess-mouse"); break;
+                case "more":
+                    Links("Gaming", "Game Bar", "ms-settings:gaming-gamebar", "Captures", "ms-settings:gaming-gamedvr", "Game Mode", "ms-settings:gaming-gamemode");
+                    Links("System", "Snapping windows and multitasking", "ms-settings:multitasking", "Clipboard", "ms-settings:clipboard", "Windows taskbar", "ms-settings:taskbar", "Windows Start menu", "ms-settings:personalization-start", "Project to this PC", "ms-settings:project", "Remote Desktop", "ms-settings:remotedesktop", "For developers", "ms-settings:developers");
+                    Links("The old Control Panel", "Control Panel", "control.exe", "Mouse", "main.cpl", "Sound", "mmsys.cpl", "Network adapters", "ncpa.cpl", "Power plans", "powercfg.cpl", "Programs and features", "appwiz.cpl", "Region", "intl.cpl", "System properties", "sysdm.cpl", "Device Manager", "devmgmt.msc", "Disk Management", "diskmgmt.msc"); break;
                 case "privacy": Rest("Windows Security", "windowsdefender:", "Camera", "ms-settings:privacy-webcam", "Microphone", "ms-settings:privacy-microphone", "Location", "ms-settings:privacy-location", "General privacy", "ms-settings:privacy-general", "Diagnostics", "ms-settings:privacy-feedback", "Find my device", "ms-settings:findmydevice", "Device encryption", "ms-settings:deviceencryption"); break;
                 case "update": { var g = Group(); Kit.Row(g, Pc.Edition(), "Your version of Windows"); Rest("Check for updates", "ms-settings:windowsupdate", "Update history", "ms-settings:windowsupdate-history", "Recovery", "ms-settings:recovery", "Activation", "ms-settings:activation"); break; }
                 default: AboutPage(); break;
@@ -338,7 +434,17 @@ namespace Remixer
                 }
                 catch { }
             g = Group(); var bin = g; Later(() => Pc.Bin(), b => Kit.Row(bin, "Recycle Bin", b[0] == 0 ? "Empty" : b[0] + (b[0] == 1 ? " item, " : " items, ") + Pc.Size(b[1]), b[0] == 0 ? null : Kit.Small("Empty", "Empty the Recycle Bin", () => { Pc.EmptyBin(new WindowInteropHelper(this).Handle); Show(page); })));
-            Rest("Clean up temporary files", "ms-settings:storagesense", "Where new things are saved", "ms-settings:savelocations");
+            Head("Clean up"); g = Group(); foreach (var x in Cleaner.Spots())
+            {
+                var s = x; Button b = null; var size = Ui.T("Measuring\u2026", 13, Ui.Dim); size.Margin = new Thickness(14, 0, 0, 0);
+                b = Kit.Small("Clean", "Clean " + s.Name, () =>
+                {
+                    if (!Bars.Confirm("Clean " + s.Name.ToLower() + "?\n\n" + s.Info + "\n\nThis doesn\u2019t go to the Recycle Bin, so it can\u2019t be undone.")) return; b.IsEnabled = false; status.Text = "Cleaning\u2026 This can take a few minutes.";
+                    int busy = 0; Later(() => Cleaner.Clean(s, out busy), got => { Show(page); status.Text = Pc.Size(got) + " freed." + (busy == 0 ? "" : " " + busy + (busy == 1 ? " thing is" : " things are") + " in use and stayed. Close the app and try again."); });
+                });
+                b.IsEnabled = false; Kit.Row(g, s.Name, s.Info, size, b); Later(() => Cleaner.Measure(s), n => { size.Text = Pc.Size(n); b.IsEnabled = n > 0; });
+            }
+            Rest("Clean up Windows\u2019 own files", "ms-settings:storagesense", "Where new things are saved", "ms-settings:savelocations");
         }
 
         void AppsPage()
@@ -377,7 +483,11 @@ namespace Remixer
         {
             var g = Group(); Slide(g, "Pointer speed", () => Pc.PointerSpeed, v => Pc.PointerSpeed = v); Kit.Row(g, "Speed up when you move fast", "Windows calls this pointer precision. Many players turn it off.", Kit.Switch("Pointer precision", () => Pc.Precision, v => Pc.Precision = v));
             Kit.Row(g, "Swap left and right buttons", "For left-handed use.", Kit.Switch("Swap mouse buttons", () => Pc.LeftHanded, v => Pc.LeftHanded = v)); Kit.Row(g, "Lines for each scroll step", null, Kit.Choose("Lines", Pc.WheelLines < 0 ? "A page" : Pc.WheelLines + "", new[] { "1", "2", "3", "5", "7", "10" }, t => Pc.WheelLines = int.Parse(t)));
-            Head("Keyboard"); g = Group(); Slide(g, "Key repeat", () => Pc.KeyRepeat, v => Pc.KeyRepeat = v); var d = new[] { "Short", "Medium", "Long", "Longest" }; Kit.Row(g, "Wait before a key repeats", null, Kit.Choose("Key delay", d[Math.Max(0, Math.Min(3, Pc.KeyDelay))], d, t => Pc.KeyDelay = Array.IndexOf(d, t))); Rest("Touchpad", "ms-settings:devices-touchpad", "Pointer size and colour", "ms-settings:easeofaccess-mousepointer", "Accessibility", "ms-settings:easeofaccess");
+            Kit.Row(g, "Double-click speed", "How fast the second click has to follow.", Kit.Choose("Double-click speed", Pc.Nearest(Pc.DoubleClicks, Pc.DoubleClick), Pc.DoubleClicks.Keys, t => Pc.DoubleClick = Pc.DoubleClicks[t])); Kit.Row(g, "Jump to the main button", "The pointer goes to the button you most likely want in a question.", Kit.Switch("Jump to the main button", () => Pc.Snap, v => Pc.Snap = v));
+            Head("Cursor"); g = Group(); var looks = Pc.Pointers(); Kit.Row(g, "Style", null, Kit.Choose("Cursor style", Pc.PointerNow(looks), looks.Keys, t => Pc.SetPointer(t, looks[t]))); Kit.Row(g, "Size", null, Kit.Choose("Cursor size", Pc.Nearest(Pc.PointerSizes, Pc.PointerSize), Pc.PointerSizes.Keys, t => Pc.PointerSize = Pc.PointerSizes[t]));
+            Kit.Row(g, "Any colour", "Pick it in Windows. After that it is in the list above as \u201cYour colour\u201d.", Kit.Small("Open in Windows", "Open cursor colour", () => Core.Open("ms-settings:easeofaccess-mousepointer"))); Kit.Row(g, "Shadow", null, Kit.Switch("Cursor shadow", () => Pc.Shadow, v => Pc.Shadow = v)); Kit.Row(g, "Trail behind the cursor", null, Kit.Switch("Cursor trail", () => Pc.Trail, v => Pc.Trail = v));
+            Kit.Row(g, "Hide while you type", null, Kit.Switch("Hide while you type", () => Pc.Vanish, v => Pc.Vanish = v)); Kit.Row(g, "Show where it is with Ctrl", "Press Ctrl and circles point at the cursor.", Kit.Switch("Find the cursor with Ctrl", () => Pc.Sonar, v => Pc.Sonar = v));
+            Head("Keyboard"); g = Group(); Slide(g, "Key repeat", () => Pc.KeyRepeat, v => Pc.KeyRepeat = v); var d = new[] { "Short", "Medium", "Long", "Longest" }; Kit.Row(g, "Wait before a key repeats", null, Kit.Choose("Key delay", d[Math.Max(0, Math.Min(3, Pc.KeyDelay))], d, t => Pc.KeyDelay = Array.IndexOf(d, t))); Rest("Touchpad", "ms-settings:devices-touchpad", "Text cursor", "ms-settings:easeofaccess-cursor", "The old mouse window", "main.cpl");
         }
 
         void AboutPage()

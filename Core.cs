@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace Remixer
 {
@@ -468,6 +468,13 @@ namespace Remixer
                 spent = next; asked = now; return d.Values.ToList();
             }
         }
+        // Background apps of this account hand back what they don't need right now; Windows reads it back when they do. Never the app in front, and never Roblox.
+        public static double FreeUp()
+        {
+            double was = Native.Memory().ullAvailPhys; int front, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out front);
+            foreach (var p in Native.Processes()) if (p.Session == mine && p.Pid != front && !p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) Native.Squeeze(p.Pid);
+            Thread.Sleep(1500); return Math.Max(0, Native.Memory().ullAvailPhys - was);
+        }
         // For an app that didn't close when asked.
         public static bool End(Running r)
         {
@@ -577,6 +584,12 @@ namespace Remixer
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder s, ref int n);
+        [DllImport("kernel32.dll")] static extern bool K32EmptyWorkingSet(IntPtr h);
+        public static void Squeeze(int pid) { var h = OpenProcess(0x1100, false, pid); if (h == IntPtr.Zero) return; K32EmptyWorkingSet(h); CloseHandle(h); }
+        [StructLayout(LayoutKind.Sequential)] struct PERF { public int size; public IntPtr commit, limit, peak, phys, avail, cache, kernel, paged, nonpaged, page; public int handles, processes, threads; }
+        [DllImport("kernel32.dll")] static extern bool K32GetPerformanceInfo(out PERF p, int size);
+        // What the core of Windows and the drivers hold. It belongs to no process.
+        public static double Kernel() { PERF p; return K32GetPerformanceInfo(out p, Marshal.SizeOf(typeof(PERF))) ? (double)(long)p.kernel * (long)p.page : 0; }
         public static string PathOf(int pid) { long b; return PathOf(pid, out b); }
         public static string PathOf(int pid, out long bytes)
         {

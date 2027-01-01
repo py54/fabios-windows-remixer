@@ -408,7 +408,8 @@ namespace Remixer
         void TaskPage()
         {
             Head("Task Manager", "Everything that runs now. Close what you don\u2019t need before you play.", true, null); lines.Clear(); status.Text = "Looking at what\u2019s running\u2026";
-            parts = Group(); Row(Group(), "Biggest first", null, Kit.Choose("Sort by", cpuFirst ? "Processor" : "Memory", new[] { "Memory", "Processor" }, t => { cpuFirst = t == "Processor"; Tasks(); }));
+            parts = Group(); Row(Group(), "Free up memory now", "Apps you\u2019re not using give back what they don\u2019t need. They can be slow for a second when you go back to them.", Act("Free up", "Free up memory", () => { double got = -1; if (!busy) Work("Freeing up memory\u2026", () => { got = Core.FreeUp(); return null; }, null, () => { Tasks(); Dispatcher.BeginInvoke((Action)(() => { if (got >= 0) status.Text = got < 1048576 ? "There was nothing to free up." : Pc.Size(got) + " is free again."; })); }); }));
+            Row(Group(), "Biggest first", null, Kit.Choose("Sort by", cpuFirst ? "Processor" : "Memory", new[] { "Memory", "Processor" }, t => { cpuFirst = t == "Processor"; Tasks(); }));
             apps = Group(); rest = Ui.T("", 13, Ui.Dim); rest.Margin = new Thickness(18, 0, 18, 12); list.Children.Add(rest); Row(Group(), "The one from Windows", "With graphs, services and more.", Act("Open", "Open the Windows Task Manager", () => Core.Open("taskmgr.exe"))); Tasks();
         }
         void Tasks()
@@ -439,10 +440,10 @@ namespace Remixer
         // Where the memory goes, as one bar.
         void Parts(List<Core.Running> all)
         {
-            var m = Native.Memory(); double total = m.ullTotalPhys, free = m.ullAvailPhys, mine = all.Where(r => !r.System).Sum(r => (double)r.Bytes), win = all.Where(r => r.System).Sum(r => (double)r.Bytes), other = Math.Max(0, total - free - mine - win);
-            var names = new[] { "Your apps", "Windows", "Drivers, graphics and shared", "Free" }; var size = new[] { mine, win, other, free }; var tint = new[] { Ui.Accent, Ui.Pick("#E8860C", "#E8860C"), Ui.Pick("#7C7C82", "#8E8E93"), Ui.Track };
+            var m = Native.Memory(); double total = m.ullTotalPhys, free = m.ullAvailPhys, mine = all.Where(r => !r.System).Sum(r => (double)r.Bytes), win = all.Where(r => r.System).Sum(r => (double)r.Bytes), core = Native.Kernel(), other = Math.Max(0, total - free - mine - win - core);
+            var names = new[] { "Your apps", "Windows", "Windows core and drivers", "Shared by apps, and graphics", "Free" }; var size = new[] { mine, win, core, other, free }; var tint = new[] { Ui.Accent, Ui.Pick("#E8860C", "#E8860C"), Ui.Pick("#B8690A", "#F0A84A"), Ui.Pick("#7C7C82", "#8E8E93"), Ui.Track };
             var bar = new Grid { Height = 12, Margin = new Thickness(18, 16, 18, 10) }; var key = new WrapPanel { Margin = new Thickness(18, 0, 18, 12) }; parts.Children.Clear();
-            for (int i = 0; i < 4; i++) { bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, size[i]), GridUnitType.Star) }); var b = new Border { Background = tint[i], CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, i < 3 ? 2 : 0, 0) }; Grid.SetColumn(b, i); bar.Children.Add(b); var one = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 16, 2) }; one.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = tint[i], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) }); one.Children.Add(Ui.T(names[i] + " " + Pc.Size(size[i]), 13)); key.Children.Add(one); }
+            for (int i = 0; i < size.Length; i++) { bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, size[i]), GridUnitType.Star) }); var b = new Border { Background = tint[i], CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, i < size.Length - 1 ? 2 : 0, 0) }; Grid.SetColumn(b, i); bar.Children.Add(b); var one = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 16, 2) }; one.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = tint[i], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) }); one.Children.Add(Ui.T(names[i] + " " + Pc.Size(size[i]), 13)); key.Children.Add(one); }
             parts.Children.Add(bar); parts.Children.Add(key);
         }
 
