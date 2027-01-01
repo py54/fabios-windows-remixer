@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -440,11 +441,18 @@ namespace Remixer
             var src = (!own && File.Exists(target) ? Native.IconOf(target) : null) ?? Native.IconOf(path);
             return cache[path] = Make(new DockItem { Name = name, Launch = path, Match = match, Pinned = true, Custom = custom }, src);
         }
+        // Icon files have empty edges of any width. Without them every icon in the Dock is equally big.
+        public static ImageSource Trim(ImageSource src)
+        {
+            var b = src as BitmapSource; if (b == null) return src; var f = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0); int w = f.PixelWidth, h = f.PixelHeight, l = w, t = h, r = -1, d = -1; var p = new byte[w * h * 4]; f.CopyPixels(p, w * 4, 0);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (p[(y * w + x) * 4 + 3] > 60) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > d) d = y; } // fainter than that is a shadow
+            if (r < 0 || r - l + 1 == w && d - t + 1 == h) return src; var cut = new CroppedBitmap(f, new Int32Rect(l, t, r - l + 1, d - t + 1)); cut.Freeze(); return cut;
+        }
         DockItem Make(DockItem i, ImageSource src, FrameworkElement icon = null)
         {
             if (icon == null)
             {
-                if (src != null) icon = new Image { Source = src };
+                if (src != null) icon = new Viewbox { Child = new Border { Width = 46, Height = 46, Child = new Image { Source = Trim(src), Margin = new Thickness(3) } } }; // the same space as Tile
                 else icon = new Border { CornerRadius = new CornerRadius(11), Background = Ui.Accent, Child = new TextBlock { Text = i.Name.Substring(0, 1).ToUpper(), FontSize = 20, Foreground = Ui.AccentText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             }
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality); icon.Width = icon.Height = Unit; i.Icon = icon;
