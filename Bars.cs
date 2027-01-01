@@ -39,12 +39,12 @@ namespace Remixer
             m.Items.Add(Item("Restart\u2026", () => { if (Confirm("Restart now?\n\nSave your work first.", "Restart")) Core.Run("shutdown.exe", "/r /t 0"); })); m.Items.Add(Item("Shut down\u2026", () => { if (Confirm("Shut down now?\n\nSave your work first.", "Shut down")) Core.Run("shutdown.exe", "/s /t 0"); }));
             m.Items.Add(Item("Sign out\u2026", () => { if (Confirm("Sign out now?\n\nSave your work first.", "Sign out")) Core.Run("shutdown.exe", "/l"); }));
         }
-        // Another screen, size or scale. The Start menu is made again, because its size and its pictures are for the old one.
-        static void Fit() { bar.Place(); dock.Place(); if (ask != null) ask.Place(); StartMenu.Forget(); StartMenu.Prepare(); LayDesk(); }
+        // Another screen, size or scale. At another scale the bars are made again: measured, open ones kept their old size. So is the Start menu, because its size and its pictures are for the old screen.
+        static double built; static void Fit() { if (built != Ui.Scale) Build(); else { bar.Place(); dock.Place(); } if (ask != null) ask.Place(); StartMenu.Forget(); StartMenu.Prepare(); LayDesk(); }
         static void Build()
         {
             if (bar != null) { Native.ReleaseTop(bar.Handle); bar.Close(); dock.Close(); }
-            full = false; bar = new MenuBar(); dock = new DockBar(); dock.DpiChanged += (s, e) => dock.Dispatcher.BeginInvoke((Action)Fit); bar.Offer(found != null); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
+            full = false; built = Ui.Scale; bar = new MenuBar(); dock = new DockBar(); bar.Offer(found != null); if (Opt.Is("bar", "Show")) bar.Show(); dock.Show();
         }
         // Windows tells us the instant the taskbar shows itself, so it goes away before it can be seen.
         static void Watch() { var tray = Native.FindWindow("Shell_TrayWnd", null); if (tray == IntPtr.Zero || tray == watched) return; watched = tray; Boot.Step(); LayDesk(); int pid, t = Native.GetWindowThreadProcessId(tray, out pid); if (watch == null) watch = (h, ev, w, o, c, th, tm) => { if (w == watched && o == 0 && !ShowTaskbar && !Tray.Busy) Core.HideTaskbar(); }; Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, watch, pid, t, 0); }
@@ -172,7 +172,7 @@ namespace Remixer
             bool covered = !desk && !Native.IsIconic(fg) && cls != "Windows.UI.Core.CoreWindow" && r.B > h - dock.PixelHeight && r.R > w / 2 - dock.PixelWidth / 2 && r.L < w / 2 + dock.PixelWidth / 2;
             var tuck = Opt.Get("tuck"); if (tuck == "Never") covered = false; else if (tuck == "Always") covered = true;
             dock.Slide(!covered || (p.Y >= h - 3 && p.X >= 0 && p.X < w && !ShowTaskbar) || dock.IsMouseOver || dock.MenuOpen);
-            if (fresh) bar.Refresh(fg, desk); if (tick++ % 7 != 0) return;
+            if (fresh) bar.Refresh(fg, desk); if (tick++ % 7 != 0) return; if (built != Ui.Scale) Fit(); // a new scale alone is not always reported
             Watch(); if (!desk && System.Windows.Forms.Control.MouseButtons == System.Windows.Forms.MouseButtons.None) KeepBelow(fg);
             if (tick % 49 == 1 && Opt.Is("bar", "Show") && Native.WorkArea.T < (int)Math.Round(28 * bar.Scale)) bar.Place(); // Windows forgot that the top bar needs room
             bar.Refresh(fg, desk); dock.Refresh();
@@ -199,7 +199,7 @@ namespace Remixer
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); Title = GetType().Name;
             SourceInitialized += (s, e) =>
             {
-                Handle = new WindowInteropHelper(this).Handle; DpiChanged += (o, x) => Dispatcher.BeginInvoke((Action)Place); // later: Windows first puts the window where it thinks it belongs
+                Handle = new WindowInteropHelper(this).Handle;
                 Native.SetWindowLong(Handle, -20, Native.GetWindowLong(Handle, -20) | 0x08000000 | 0x80); Place();
                 uint created = Native.RegisterWindowMessage("TaskbarCreated");
                 HwndSource.FromHwnd(Handle).AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == created) Place(); return IntPtr.Zero; });

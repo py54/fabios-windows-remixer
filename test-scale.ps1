@@ -18,7 +18,7 @@ public static class Dpi {
 function Box($title) { $r = New-Object Dpi+R; [void][Dpi]::GetWindowRect([W]::FindWindow([NullString]::Value, $title), [ref]$r); $r }
 function Say($r) { "$($r.L),$($r.T) to $($r.Rt),$($r.B)" }
 function Right($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep 1; [W]::mouse_event(8, 0, 0, 0, 0); [W]::mouse_event(16, 0, 0, 0, 0); Start-Sleep 2 }
-function Menu { $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, $M))); $r = @($all | % { $_.Current.BoundingRectangle } | ? { $_.Width -gt 0 -and $_.Width -lt 5000 }); if ($r) { [pscustomobject]@{ L = ($r | measure Left -Minimum).Minimum; T = ($r | measure Top -Minimum).Minimum; Rt = ($r | measure Right -Maximum).Maximum; B = ($r | measure Bottom -Maximum).Maximum } } }
+function Menu { $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, $M))); $r = @($all | % { $_.Current.BoundingRectangle } | ? { $_.Left -gt -30000 -and $_.Width -gt 0 -and $_.Width -lt 5000 }); if ($r) { [pscustomobject]@{ L = ($r | measure Left -Minimum).Minimum; T = ($r | measure Top -Minimum).Minimum; Rt = ($r | measure Right -Maximum).Maximum; B = ($r | measure Bottom -Maximum).Maximum } } }
 function Measure-Screen($pct) {
     $s = $pct / 100; $w = $N::GetSystemMetrics(0); $h = $N::GetSystemMetrics(1); $bar = Box 'MenuBar'; $dock = Box 'DockBar'; $top = $N::WorkArea.T; "$pct%: screen $w x $h, bar $(Say $bar), work area from $top, dock $(Say $dock)"; Shot "s-$pct"
     Check "$pct%: the top bar is as high as the room kept for it" ($bar.T -eq 0 -and [math]::Abs($bar.B - 28 * $s) -le 1 -and [math]::Abs($top - $bar.B) -le 1); Check "$pct%: the top bar is as wide as the screen" ($bar.L -eq 0 -and [math]::Abs($bar.Rt - $w) -le 2)
@@ -34,7 +34,8 @@ $big = [Remixer.Pc]::Screens() | ? { $_[0] -le 2560 } | sort { -$_[0] * 10000 - 
 $d = [Environment]::GetFolderPath('Desktop'); 1..9 | % { Set-Content "$d\file$_.txt" $_ }; Start-Process $exe '--bars'; Start-Sleep 9; $tw = [Remixer.Core]::Look | ? Id -eq 'desk'; $tw.Apply(); Start-Sleep 3; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; Get-Process 'SystemProperties*' -ea 0 | Stop-Process -Force
 Measure-Screen 100
 $pct = @(150, 125 | ? { $_ -le [Dpi]::Most })[0]; Check "this PC can change its scale ($pct%)" ($null -ne $pct)
-if ($pct) { "set: $([Dpi]::Set($pct))"; Start-Sleep 10; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Measure-Screen $pct
+if ($pct) { $p0 = Start-Process $exe "--settings=display" -PassThru; Start-Sleep 5; $r0 = Box "System Settings"
+    "set: $([Dpi]::Set($pct))"; Start-Sleep 10; $r1 = Box "System Settings"; "open settings: $(Say $r0), then $(Say $r1)"; Shot "s-$pct-live"; Check "$pct%: an open window follows" ([math]::Abs(($r1.Rt - $r1.L) - ($r0.Rt - $r0.L) * $pct / 100) -le 20); $p0 | Stop-Process -Force; Start-Sleep 1; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Measure-Screen $pct
     $p = Start-Process $exe '--settings=display' -PassThru; Start-Sleep 7; $r = Box 'System Settings'; Shot "s-$pct-settings"; "settings $(Say $r)"; Check "$pct%: Settings fits between the bars" ($r.T -ge 28 * $pct / 100 - 8 -and $r.B -le $N::GetSystemMetrics(1) -and $r.Rt - $r.L -gt 700 * $pct / 100); $p | Stop-Process -Force -ea 0
     "back: $([Dpi]::Set(100))"; Start-Sleep 10; Measure-Screen 100 }
 Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force; Start-Sleep 1; $tw.Revert()
