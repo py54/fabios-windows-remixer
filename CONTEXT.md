@@ -95,3 +95,5 @@ Good to know:
 - Public wording (Fabio): never name one game in the app, say "games".
 - Fabio's PC, 1 Jan 2027: one 16 GB memory stick (single channel, slows the graphics chip), and the power mode was "Long battery life" while plugged in. Both cost FPS.
 - Left out on purpose, no real effect: network throttling and Nagle tweaks, processor priority registry tweaks, emptying the standby list all the time.
+- Screen scale (1.0.19): `app.manifest` makes every window follow its own screen (PerMonitorV2). Sizes come from `Ui.ScreenW/ScreenH/WorkW/WorkH/Scale`, never from WPF's `SystemParameters`: those keep the scale of the sign-in. Open bars kept their old size, so `Bars.Fit` makes them again. The manifest must keep `asInvoker`, or Setup asks for an administrator. Test part `scale` changes the scale for real on GitHub.
+- Full screen (1.0.19): `Bars.Follow` listens to the front window's size, so the bars react at once. Alt+Tab, Start and Search never count as full screen (`passing`). The bar fades, the Dock slides.
