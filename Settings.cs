@@ -305,7 +305,7 @@ namespace Remixer
         static readonly string[] Icons2 = { "wifi", "bluetooth", "desktop", "sound", "bell", "bolt", "drive", "style", "grid", "person", "clock", "mouse", "person", "lock", "undo", "sliders", "pc" };
         public static void Go(string key) { if (key == "look") Core.Open(Core.Exe, "--page=4"); else Core.Open(Core.Exe, "--settings=" + key); }
 
-        readonly StackPanel list = new StackPanel { Margin = new Thickness(28, 0, 18, 24) }; readonly TextBlock title, status; readonly List<RadioButton> navs = new List<RadioButton>(); Action stopLooking; int page = -1;
+        readonly StackPanel list = new StackPanel { Margin = new Thickness(28, 0, 18, 24) }; readonly TextBlock title, status; readonly ScrollViewer sc; readonly List<RadioButton> navs = new List<RadioButton>(); Action stopLooking; int page = -1;
         public SettingsWindow(string key)
         {
             Title = Name2; Icon = Ui.Logo; Width = 940; Height = Math.Min(680, SystemParameters.WorkArea.Height); MinWidth = 720; MinHeight = 480; MaxHeight = SystemParameters.WorkArea.Height + 14; WindowStartupLocation = WindowStartupLocation.CenterScreen; StackPanel side; Grid main; Chrome.Dress(this, 250, out side, out main);
@@ -324,7 +324,7 @@ namespace Remixer
             };
             find.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) { var f = navs.FirstOrDefault(x => x.Visibility == Visibility.Visible); if (f != null) f.IsChecked = true; } };
             main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); main.RowDefinitions.Add(new RowDefinition()); main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            title = Ui.T("", 28, null, FontWeights.Bold); title.Margin = new Thickness(28, 30, 120, 16); main.Children.Add(title); var sc = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Grid.SetRow(sc, 1); main.Children.Add(sc);
+            title = Ui.T("", 28, null, FontWeights.Bold); title.Margin = new Thickness(28, 30, 120, 16); main.Children.Add(title); sc = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Grid.SetRow(sc, 1); main.Children.Add(sc);
             status = Ui.T("", 13, Ui.Dim); status.Margin = new Thickness(30, 8, 20, 12); Grid.SetRow(status, 2); main.Children.Add(status);
             Closed += (s, e) => { if (stopLooking != null) stopLooking(); }; navs[Math.Max(0, Array.IndexOf(Keys, key ?? ""))].IsChecked = true;
         }
@@ -342,7 +342,7 @@ namespace Remixer
 
         void Show(int p)
         {
-            if (stopLooking != null) { stopLooking(); stopLooking = null; } page = p; title.Text = Titles[p]; status.Text = ""; list.Children.Clear();
+            if (stopLooking != null) { stopLooking(); stopLooking = null; } if (p != page) sc.ScrollToTop(); page = p; title.Text = Titles[p]; status.Text = ""; list.Children.Clear();
             switch (Keys[p])
             {
                 case "wifi": Group().Children.Add(new WifiView(true)); NetMore(); break;

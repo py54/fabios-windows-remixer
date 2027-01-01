@@ -145,9 +145,9 @@ namespace Remixer
             air = Kit.Switch("Aeroplane mode", () => flying, v => flying = v); air.Click += async (s, e) => { bool on = !flying; await Radios.Set(true, on); await Radios.Set(false, on); };
             Radios.IsOn(true).ContinueWith(a => Radios.IsOn(false).ContinueWith(b => Dispatcher.BeginInvoke((Action)(() => { if (p == page) air.IsChecked = flying = a.Result != true && b.Result != true && (a.Result != null || b.Result != null); }))));
             Kit.Row(g, "Aeroplane mode", "Turns Wi-Fi and Bluetooth off.", air); var hot = Group(); Kit.Row(hot, "Mobile hotspot", "Looking\u2026");
-            Later(() => { var m = More.Hotspot(); if (m == null) return null; var c = m.GetCurrentAccessPointConfiguration(); return new[] { c.Ssid, c.Passphrase, m.TetheringOperationalState == TetheringOperationalState.On ? "on" : "" }; }, r =>
+            Later(() => { try { var m = More.Hotspot(); if (m == null) return null; var c = m.GetCurrentAccessPointConfiguration(); return new[] { c.Ssid, c.Passphrase, m.TetheringOperationalState == TetheringOperationalState.On ? "on" : "" }; } catch { return null; } }, r =>
             {
-                hot.Children.Clear(); if (r == null) { Kit.Row(hot, "Mobile hotspot", "Needs an internet connection to share."); return; } CheckBox c = null; c = Kit.Switch("Mobile hotspot", () => r[2] == "on", v => { });
+                hot.Children.Clear(); if (r == null) { Kit.Row(hot, "Mobile hotspot", "This PC has no connection it can share right now."); return; } CheckBox c = null; c = Kit.Switch("Mobile hotspot", () => r[2] == "on", v => { });
                 c.Click += async (s, e) => { bool want = r[2] != "on"; c.IsEnabled = false; status.Text = want ? "Starting the hotspot\u2026" : "Stopping the hotspot\u2026"; try { var m = More.Hotspot(); var done = want ? await m.StartTetheringAsync() : await m.StopTetheringAsync(); if (done.Status == TetheringOperationStatus.Success) { r[2] = want ? "on" : ""; status.Text = ""; } else status.Text = "Windows couldn\u2019t do that: " + done.Status + "."; } catch { status.Text = "This PC can\u2019t do that right now."; } c.IsEnabled = true; c.IsChecked = r[2] == "on"; };
                 Kit.Row(hot, "Mobile hotspot", "Name: " + r[0] + "   Password: " + r[1], c);
             });
