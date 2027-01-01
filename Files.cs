@@ -61,7 +61,7 @@ namespace Remixer
             DragOut(); DropInto(view, e => { var c = Hit(e.OriginalSource); var i = c == null ? null : c.DataContext as Item; return i != null && i.Dir ? i.Path : deep || here == Pc ? null : here; });
             PreviewKeyDown += Keys; PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) Step(back, forward); else if (e.ChangedButton == MouseButton.XButton2) Step(forward, back); };
             Activated += (s, e) => { if (here != null) Read(false); }; changed.Tick += (s, e) => { changed.Stop(); Read(false); }; Closed += (s, e) => { if (watch != null) watch.Dispose(); };
-            try { start = string.IsNullOrEmpty(start) ? null : IOPath.GetFullPath(start); } catch { start = null; } Go(start != null && Directory.Exists(start) ? start : u);
+            if (start == "::pc") { Go(Pc); return; } try { start = string.IsNullOrEmpty(start) ? null : IOPath.GetFullPath(start); } catch { start = null; } if (File.Exists(start)) { pick = start; start = IOPath.GetDirectoryName(start); } Go(start != null && Directory.Exists(start) ? start : u);
         }
 
         // ---- Pieces of the window

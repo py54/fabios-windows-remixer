@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.19.0")]
-[assembly: AssemblyFileVersion("1.0.19.0")]
+[assembly: AssemblyVersion("1.0.20.0")]
+[assembly: AssemblyFileVersion("1.0.20.0")]
 
 namespace Remixer
 {
@@ -178,7 +178,7 @@ namespace Remixer
         public static readonly List<Tweak> Look = new List<Tweak> {
             new Tweak { Id="bars", Title="Glass desktop", Desc="A Dock, top bar, Start menu, quick settings and Files app in place of the Windows ones. Hides in full-screen games.", Recommended=true,
                 Check=() => BarsRunning,
-                On=b => { SetBarsAutostart(Autostart); StartBars(); }, Off=b => { SetBarsAutostart(false); StopBars(); } },
+                On=b => { SetBarsAutostart(Autostart); StartBars(); }, Off=b => { SetBarsAutostart(false); OpenFolders(false); StopBars(); } },
             new Tweak { Id="wall", Title="Remix wallpaper", Desc="Soft colour waves. Your current wallpaper comes back when you undo.", Recommended=true,
                 Check=() => string.Equals(Read(Registry.CurrentUser,"Control Panel\\Desktop","WallPaper") as string, WallFile, StringComparison.OrdinalIgnoreCase),
                 On=b => { if (b.GetValue("old") == null) b.SetValue("old", Read(Registry.CurrentUser,"Control Panel\\Desktop","WallPaper") as string ?? "");
@@ -282,6 +282,25 @@ namespace Remixer
                     if (was == null) continue; var old = Unpack(was); if (old == null) k.DeleteValue(n, false); else k.SetValue(n, old); mine.DeleteValue("Was" + n, false);
                 }
         }
+        // A double click on a folder, a drive, This PC or your own folder opens our Files, anywhere in Windows. Only for this account, and not if another app already took that place.
+        static readonly string[][] Opens = { new[] { "Directory", "\"%1\"" }, new[] { "Drive", "\"%1\\\"" }, new[] { "CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "::pc" }, new[] { "CLSID\\{59031A47-3F72-44A7-89C5-5595FE6B30EE}", "" } };
+        public static void OpenFolders(bool on)
+        {
+            bool changed = false; foreach (var o in Opens) try
+                {
+                    var path = "Software\\Classes\\" + o[0] + "\\shell"; bool ours = Read(Registry.CurrentUser, path + "\\open", "Remixer") != null; var run = "\"" + Exe + "\" --files " + o[1];
+                    if (on ? ours && Read(Registry.CurrentUser, path + "\\open\\command", "") as string == run : !ours) continue;
+                    using (var k = Registry.CurrentUser.CreateSubKey(path))
+                    {
+                        if (on && !ours) { using (var x = k.OpenSubKey("open")) if (x != null) continue; }
+                        if (on) using (var x = k.CreateSubKey("open")) using (var c = x.CreateSubKey("command")) { if (!ours) x.SetValue("Remixer", Pack(k.GetValue(""))); c.SetValue("", run); k.SetValue("", "open"); }
+                        else { var old = Unpack(Read(Registry.CurrentUser, path + "\\open", "Remixer") as string); k.DeleteSubKeyTree("open", false); if (old == null) k.DeleteValue("", false); else k.SetValue("", old); }
+                        changed = true;
+                    }
+                }
+                catch (Exception) { } // a folder that opens in Windows Explorer is no reason to stop the Dock
+            if (changed) Native.SHChangeNotify(0x8000000, 0, IntPtr.Zero, IntPtr.Zero);
+        }
         public static void StartBars()
         {
             if (BarsRunning) return;
@@ -356,7 +375,7 @@ namespace Remixer
             var note = Commit(new List<Tweak>(), Everything.Where(t => t.Applied).ToList(), new List<StartupItem>());
             var left = Everything.Where(t => t.Applied).Select(t => t.Title).ToList();
             if (left.Count > 0) return "Not uninstalled yet. Still to put back: " + string.Join(", ", left) + ". " + note;
-            SetBarsAutostart(false); StopBars(); Desk.PutAllBack();
+            SetBarsAutostart(false); OpenFolders(false); StopBars(); Desk.PutAllBack();
             Registry.CurrentUser.DeleteSubKeyTree(AppKey, false); Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
             CloseWindows(); foreach (var f in Spots) try { File.Delete(Link(f)); } catch { }
             var dir = Path.GetDirectoryName(Exe); bool ours = Path.GetFileName(dir).Equals("FabiosWindowsRemixer", StringComparison.OrdinalIgnoreCase); // rmdir only takes an empty folder

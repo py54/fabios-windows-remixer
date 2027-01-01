@@ -57,12 +57,12 @@ namespace Remixer
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             ThreadPool.RegisterWaitForSingleObject(stop, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => app.Shutdown())), null, -1, true);
             var reload = new EventWaitHandle(false, EventResetMode.AutoReset, Core.BarsReload);
-            ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Opt.Reread(); Ui.Init(app); StartMenu.Forget(); Build(); tick = 0; StartMenu.Prepare(); })), null, -1, false);
+            ThreadPool.RegisterWaitForSingleObject(reload, (s, t) => app.Dispatcher.BeginInvoke((Action)(() => { Opt.Reread(); Core.OpenFolders(Opt.Is("files", "Custom")); Ui.Init(app); StartMenu.Forget(); Build(); tick = 0; StartMenu.Prepare(); })), null, -1, false);
             app.Exit += (s, e) => { ShowTaskbar = true; keys.Set(false); // or Watch would hide the taskbar again as we bring it back
                  Native.ReleaseTop(bar.Handle); Core.RestoreTaskbar(); };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { ShowTaskbar = true; Core.RestoreTaskbar(); };
             app.DispatcherUnhandledException += (s, e) => e.Handled = true;
-            Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp();
+            Core.Open(Core.Exe, "--guard " + System.Diagnostics.Process.GetCurrentProcess().Id); Core.HideTaskbar(); Updater.CleanUp(); Core.OpenFolders(Opt.Is("files", "Custom"));
             Watch(); Build(); Boot.Step(); keys = new KeyHook(app.Dispatcher); keys.DeskClick = DeskMenu; keys.Set(true); StartMenu.Prepare(); Ui.Rest(30);
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)Fit);
             // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
@@ -115,7 +115,7 @@ namespace Remixer
             var m = new ContextMenu(); Action line = () => m.Items.Add(new Separator()); bool stopped;
             if (h != null)
             {
-                int n = h.Files.Count; m.Items.Add(Item("Open", () => { if (n > 0) Core.Open(h.Files[0]); else Core.Open("explorer.exe", h.Name.StartsWith("::") ? "shell:" + h.Name : h.Name); })); line();
+                int n = h.Files.Count; m.Items.Add(Item("Open", () => { if (n > 0) Core.Open(h.Files[0]); else Core.Open(h.Name.StartsWith("::") ? "shell:" + h.Name : h.Name); })); line();
                 if (Desk.CanTakeOff(h)) m.Items.Add(Item(n > 1 ? "Remove these " + n + " from desktop" : "Remove from desktop", () => Aside(() => Desk.TakeOff(h))));
                 if (n > 0) { m.Items.Add(Item("Copy", () => { var l = new System.Collections.Specialized.StringCollection(); l.AddRange(h.Files.ToArray()); try { Clipboard.SetFileDropList(l); } catch { } })); m.Items.Add(Item("Properties", () => FilesWindow.SHObjectProperties(IntPtr.Zero, 2, h.Files[0], null))); }
                 if (n > 0) m.Items.Add(Item("Move to Recycle Bin", () => Aside(() => Native.FileOp(IntPtr.Zero, 3, h.Files, null, 0x40 | 0x4000, out stopped))));
@@ -182,7 +182,7 @@ namespace Remixer
         public static void SetTaskbar(bool show) { ShowTaskbar = show; if (show) Core.RestoreTaskbar(); else Core.HideTaskbar(); }
         public static void TurnOff()
         {
-            try { Core.SetBarsAutostart(false); Registry.CurrentUser.DeleteSubKeyTree(Core.AppKey + "\\Backup\\bars", false); } catch { }
+            try { Core.SetBarsAutostart(false); Core.OpenFolders(false); Registry.CurrentUser.DeleteSubKeyTree(Core.AppKey + "\\Backup\\bars", false); } catch { }
             Application.Current.Shutdown();
         }
 
@@ -498,7 +498,7 @@ namespace Remixer
                 var m = new ContextMenu();
                 if (i.Windows.Count > 1) { foreach (var x in i.Windows) { var h = x; var t = Native.TitleOf(h) ?? ""; m.Items.Add(Bars.Item(t == "" ? i.Name : t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t, () => Front(h))); } m.Items.Add(new Separator()); }
                 if (i.Launch != null) m.Items.Add(Bars.Item(i.Windows.Count > 0 ? "Open another" : "Open", () => Start(i)));
-                if (i.Launch != null && !i.Launch.StartsWith(Store) && !Directory.Exists(i.Launch)) { m.Items.Add(Bars.Item("Run as administrator", () => Bars.AsAdmin(i.Launch))); m.Items.Add(Bars.Item("Show in folder", () => Core.Open("explorer.exe", "/select,\"" + i.Launch + "\""))); }
+                if (i.Launch != null && !i.Launch.StartsWith(Store) && !Directory.Exists(i.Launch)) { m.Items.Add(Bars.Item("Run as administrator", () => Bars.AsAdmin(i.Launch))); m.Items.Add(Bars.Item("Show in folder", () => { if (Opt.Is("files", "Custom")) Core.Open(Core.Exe, "--files \"" + i.Launch + "\""); else Core.Open("explorer.exe", "/select,\"" + i.Launch + "\""); })); }
                 if (i == trash) m.Items.Add(Bars.Item("Empty Recycle Bin\u2026", () => { if (Bars.Confirm("Empty the Recycle Bin?\n\nEverything in it is deleted forever. This can\u2019t be undone.", "Empty", true)) Bars.Aside(() => Native.SHEmptyRecycleBin(IntPtr.Zero, null, 1)); })); // 1: Windows doesn't ask again
                 if (i.Launch != null && !i.Pinned) m.Items.Add(Bars.Item("Keep in Dock", () => Keep(i.Launch)));
                 if (i.Pinned && i.Launch != null) m.Items.Add(Bars.Item("Remove from Dock", () => Remove(i)));
