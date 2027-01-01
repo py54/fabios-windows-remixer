@@ -27,15 +27,15 @@ namespace Remixer
         {
             if (args.Length > 0 && args[0] == "--admin") return Core.AdminMain(args.Skip(1));
             if (args.Length > 1 && args[0] == "--guard") return Core.Guard(int.Parse(args[1]));
-            if (args.Length > 0 && args[0] == "--uninstall")
-            {
-                bool quiet = args.Contains("--quiet"); if (!quiet && !Bars.Confirm(UninstallAsk)) return 1;
-                var r = Core.Uninstall(); if (!quiet) MessageBox.Show(r ?? "Uninstalled. Windows is back to how it was.", Core.AppName); return r == null ? 0 : 1;
-            }
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             // No 3D device: it saves memory and leaves the graphics chip to your game. Measured on GitHub's machine (no real graphics chip): scrolling Files took a third less processor time this way.
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
+            if (args.Length > 0 && args[0] == "--uninstall")
+            {
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown; bool quiet = args.Contains("--quiet"); if (!quiet && !Bars.Confirm(UninstallAsk, "Uninstall", true)) return 1;
+                var r = Core.Uninstall(); if (!quiet) Kit.Ask(null, r ?? "Uninstalled\n\nWindows is back to how it was.", false, "Okay", null); return r == null ? 0 : 1;
+            }
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app, args.Contains("--updated") ? "finishing" : args.Contains("--boot") ? "startup" : null);
             if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault(), args.Skip(2).FirstOrDefault())); }
 
@@ -73,14 +73,25 @@ namespace Remixer
 
         static Color C(string s) { return (Color)ColorConverter.ConvertFromString(s); }
         static Brush Sheen(string top, string bottom) { var b = new LinearGradientBrush(C(top), C(bottom), 90); b.Freeze(); return b; }
+        static Brush Wash()
+        {
+            var g = new DrawingGroup(); var all = new RectangleGeometry(new Rect(0, 0, 100, 100));
+            g.Children.Add(new GeometryDrawing(new SolidColorBrush(C(Dark ? "#1C1C1F" : "#F2F2F7")), null, all));
+            Action<string, double, double, double> glow = (c, x, y, r) => { var k = C(c); g.Children.Add(new GeometryDrawing(new RadialGradientBrush(k, Color.FromArgb(0, k.R, k.G, k.B)) { Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = r, RadiusY = r }, null, all)); };
+            string t = Dark ? "38" : "30"; glow("#" + t + ((SolidColorBrush)Accent).Color.ToString().Substring(3), 0.0, 1.0, 0.8); glow("#" + t + "8E7BFF", 1.0, 0.0, 0.75);
+            // Painted once into a small picture. Working out the glows again for every frame made scrolling heavy.
+            var v = new DrawingVisual(); using (var c = v.RenderOpen()) { c.PushTransform(new ScaleTransform(2.56, 2.56)); c.DrawDrawing(g); } var pic = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32); pic.Render(v); pic.Freeze();
+            var b = new ImageBrush(pic) { Stretch = Stretch.Fill }; b.Freeze(); return b;
+        }
+
         public static void Init(Application app)
         {
             var v = Core.Read(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme");
             Dark = Opt.Is("theme", "Dark") || (!Opt.Is("theme", "Light") && v is int && (int)v == 0);
-            // Glass: white panels on plain grey. One accent colour, no glows or coloured tiles.
+            // Glass: see-through white panels over a soft wash of the icon's colours. Painted here, so it costs nothing and never turns black.
              Side = Pick("#80FFFFFF", "#26000000"); Card = Sheen(Dark ? "#1CFFFFFF" : "#F5FFFFFF", Dark ? "#12FFFFFF" : "#D9FFFFFF"); Line = Pick("#14000000", "#1FFFFFFF"); Solid = Pick("#F9F9FB", "#2C2C2E"); Raised = Pick("#FFFFFF", "#636366");
             Text = Pick("#1D1D1F", "#F5F5F7"); Dim = Pick("#5E5E63", "#AEAEB2"); var ac = Accents.ContainsKey(Opt.Get("colour")) ? Accents[Opt.Get("colour")] : Accents["Blue"]; Accent = Pick(ac[0], ac[1]); AccentText = Pick("#FFFFFF", "#FFFFFF"); Track = Pick("#C4C4CA", "#55555A"); Hover = Pick("#12000000", "#1FFFFFFF");
-            Bg = Pick("#F2F2F7", "#1C1C1F");
+            Bg = Wash();
             Logo = new BitmapImage(); Logo.BeginInit(); Logo.StreamSource = new MemoryStream(Core.Resource("logo.png")); Logo.CacheOption = BitmapCacheOption.OnLoad; Logo.EndInit(); Logo.Freeze();
             var x = Styles; foreach (var p in new Dictionary<string, Brush> { { "@Accent", Accent }, { "@AText", AccentText }, { "@Track", Track }, { "@Text", Text }, { "@Hover", Hover }, { "@Dim", Dim }, { "@Solid", Solid }, { "@Raised", Raised } }.OrderByDescending(k => k.Key.Length)) x = x.Replace(p.Key, p.Value.ToString());
             app.Resources = (ResourceDictionary)XamlReader.Parse(x);
@@ -108,7 +119,7 @@ namespace Remixer
         const string Styles = @"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
 <Style x:Key='Toggle' TargetType='CheckBox'><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><Border x:Name='f' BorderThickness='2' BorderBrush='Transparent' CornerRadius='16' Padding='1'><Grid Width='44' Height='26'><Border CornerRadius='13' Background='@Track'/><Border x:Name='on' CornerRadius='13' Background='@Accent' Opacity='0'/><Ellipse x:Name='k' Width='22' Height='22' HorizontalAlignment='Left' Margin='2,0' Fill='White'><Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform></Ellipse></Grid></Border><ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName='k' Storyboard.TargetProperty='(UIElement.RenderTransform).(TranslateTransform.X)' To='18' Duration='0:0:0.2'><DoubleAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></DoubleAnimation.EasingFunction></DoubleAnimation><DoubleAnimation Storyboard.TargetName='on' Storyboard.TargetProperty='Opacity' To='1' Duration='0:0:0.2'><DoubleAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.EnterActions><Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName='k' Storyboard.TargetProperty='(UIElement.RenderTransform).(TranslateTransform.X)' To='0' Duration='0:0:0.2'><DoubleAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></DoubleAnimation.EasingFunction></DoubleAnimation><DoubleAnimation Storyboard.TargetName='on' Storyboard.TargetProperty='Opacity' To='0' Duration='0:0:0.2'><DoubleAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.ExitActions></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='f' Property='BorderBrush' Value='@Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Nav' TargetType='RadioButton'><Setter Property='Foreground' Value='@Text'/><Setter Property='FontSize' Value='14'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'><Border x:Name='b' CornerRadius='10' Padding='8,6' Margin='0,1' Background='Transparent' BorderThickness='1' BorderBrush='Transparent'><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='@Accent'/><Setter Property='Foreground' Value='@AText'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='@Text'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
-<Style x:Key='Primary' TargetType='Button'><Setter Property='Foreground' Value='@AText'/><Setter Property='FontSize' Value='14'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' CornerRadius='19' Padding='20,8,20,9' Background='@Accent' BorderThickness='1' BorderBrush='Transparent'><ContentPresenter HorizontalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.88'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.7'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='@Text'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Primary' TargetType='Button'><Setter Property='Background' Value='@Accent'/><Setter Property='Foreground' Value='@AText'/><Setter Property='FontSize' Value='14'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' CornerRadius='19' Padding='20,8,20,9' Background='{TemplateBinding Background}' BorderThickness='1' BorderBrush='Transparent'><ContentPresenter HorizontalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.88'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.7'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='@Text'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Small' TargetType='Button'><Setter Property='Foreground' Value='@Text'/><Setter Property='FontSize' Value='13'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' CornerRadius='15' Padding='14,5,14,6' Background='@Hover' BorderThickness='1' BorderBrush='Transparent'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='@Track'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.7'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='@Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Win' TargetType='Button'><Setter Property='Foreground' Value='@Text'/><Setter Property='FontSize' Value='13'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' Width='36' Height='30' CornerRadius='9' Margin='2,0' Background='#01808080'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/></Trigger><MultiTrigger><MultiTrigger.Conditions><Condition Property='IsMouseOver' Value='True'/><Condition Property='Tag' Value='close'/></MultiTrigger.Conditions><Setter TargetName='b' Property='Background' Value='#E5484D'/><Setter Property='Foreground' Value='White'/></MultiTrigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.7'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Seg' TargetType='RadioButton'><Setter Property='Foreground' Value='@Text'/><Setter Property='FontSize' Value='13'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'><Border x:Name='b' CornerRadius='8' Padding='12,4,12,5' Background='#01808080' BorderThickness='1' BorderBrush='Transparent'><ContentPresenter VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='@Hover'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='@Raised'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='@Accent'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -221,6 +232,7 @@ namespace Remixer
             {
                 await Task.Run(() => { Updater.Install(i, Boot.Fill); if (Core.BarsRunning) Core.StopBars(); Boot.HandOver("--updated"); }); Application.Current.Shutdown();
             }
+            catch (OperationCanceledException) { busy = false; Offer(false); }
             catch { Boot.Stop(); busy = false; version.Text += "\nCouldn\u2019t update. Check the internet."; Offer(false); }
         }
 
@@ -321,11 +333,11 @@ namespace Remixer
                 foreach (var x in t.Result.others)
                 {
                     var o = x; Row(g, o.Name + " is still signed in", o.Programs + " programs run in the background for that account, using about " + (o.Bytes / 1048576).ToString("N0") + " MB.", Act("Sign out", "Sign out " + o.Name, () =>
-                    { if (!busy && Bars.Confirm("Sign out " + o.Name + "?\n\nAnything that account has open closes. Work it didn\u2019t save is lost.")) Work("Signing out " + o.Name + "\u2026", () => Core.SignOut(o.Id), o.Name + " is signed out."); }));
+                    { if (!busy && Bars.Confirm("Sign out " + o.Name + "?\n\nAnything that account has open closes. Work it didn\u2019t save is lost.", "Sign out", true)) Work("Signing out " + o.Name + "\u2026", () => Core.SignOut(o.Id), o.Name + " is signed out."); }));
                 }
                 var a = t.Result.apps.Take(3).Select(x => x.Name + " " + (x.Bytes / 1048576).ToString("N0") + " MB").ToArray(); if (a.Length > 0) Row(g, "Close what you\u2019re not using", "Biggest now: " + string.Join(", ", a), Act("Choose", "Choose apps to close", () => navs[2].IsChecked = true));
                 int n = t.Result.start.Count; if (n > 0) Row(g, n + (n == 1 ? " app starts" : " apps start") + " with Windows", string.Join(", ", t.Result.start.Take(5).Select(x => x.Name.Replace(".lnk", ""))) + (n > 5 ? " and more" : ""), Act("Choose", "Choose startup apps", () => navs[1].IsChecked = true));
-                int d = Native.DaysOn; if (d >= 3) Row(g, "Your PC has been on for " + d + " days", "A restart clears what apps leave behind.", Act("Restart", "Restart the PC", () => { if (Bars.Confirm("Restart now? Save your work first.")) Core.Run("shutdown.exe", "/r /t 0"); }));
+                int d = Native.DaysOn; if (d >= 3) Row(g, "Your PC has been on for " + d + " days", "A restart clears what apps leave behind.", Act("Restart", "Restart the PC", () => { if (Bars.Confirm("Restart now?\n\nSave your work first.", "Restart")) Core.Run("shutdown.exe", "/r /t 0"); }));
                 if (g.Children.Count == 0) Row(g, "Nothing to clear", "Nothing extra is running.");
             })));
         }
@@ -339,7 +351,7 @@ namespace Remixer
         void BloatRows(StackPanel g, List<Core.Bloat> apps)
         {
             var sug = apps.Where(a => a.Suggested).ToList();
-            Action<List<Core.Bloat>> remove = l => { if (busy || !Bars.Confirm("Remove " + string.Join(", ", l.Select(a => a.Name)) + "?\n\nYou can get them back from the Microsoft Store.")) return; Work("Removing\u2026", () => { var bad = Core.RemoveBloat(l); return bad.Count == 0 ? null : "Windows wouldn\u2019t remove " + string.Join(", ", bad) + "."; }, l.Count == 1 ? l[0].Name + " is removed." : "Removed " + l.Count + " apps."); };
+            Action<List<Core.Bloat>> remove = l => { if (busy || !Bars.Confirm("Remove " + string.Join(", ", l.Select(a => a.Name)) + "?\n\nYou can get them back from the Microsoft Store.", "Remove", true)) return; Work("Removing\u2026", () => { var bad = Core.RemoveBloat(l); return bad.Count == 0 ? null : "Windows wouldn\u2019t remove " + string.Join(", ", bad) + "."; }, l.Count == 1 ? l[0].Name + " is removed." : "Removed " + l.Count + " apps."); };
             if (apps.Count == 0) Row(g, "All clean", "None of the usual extra apps are installed.");
             if (sug.Count > 1) Row(g, "Remove the " + sug.Count + " nobody misses", string.Join(", ", sug.Select(a => a.Name)), Act("Remove all", "Remove all suggested apps", () => remove(sug)));
             foreach (var x in apps) { var a = x; Row(g, a.Name, a.Suggested ? null : "Keep this if you use it.", Act("Remove", "Remove " + a.Name, () => remove(new List<Core.Bloat> { a }))); }
@@ -350,7 +362,7 @@ namespace Remixer
         void UninstallRow()
         {
             var b = new Button { Style = (Style)FindResource("Small"), Content = "Uninstall" }; AutomationProperties.SetName(b, "Uninstall");
-            b.Click += (s, e) => { if (busy || !Bars.Confirm(Program.UninstallAsk)) return; bool gone = false; Work("Putting everything back\u2026", () => { var r = Core.Uninstall(); gone = r == null; if (gone) Dispatcher.BeginInvoke((Action)(() => Application.Current.Shutdown())); return r; }, "Uninstalled."); };
+            b.Click += (s, e) => { if (busy || !Bars.Confirm(Program.UninstallAsk, "Uninstall", true)) return; bool gone = false; Work("Putting everything back\u2026", () => { var r = Core.Uninstall(); gone = r == null; if (gone) Dispatcher.BeginInvoke((Action)(() => Application.Current.Shutdown())); return r; }, "Uninstalled."); };
             Row(Group(), "Uninstall the app", "Undoes everything first, then deletes the app.", b);
         }
 
@@ -419,7 +431,7 @@ namespace Remixer
         {
             bool stuck = false; Work("Closing " + r.Name + "\u2026", () => { stuck = Core.CloseApps(new List<Core.AppGroup> { new Core.AppGroup { Name = r.Name, Path = r.Path, Pids = r.Pids } }).Count > 0; return stuck ? r.Name + " is still open. Check it for a save prompt." : null; }, r.Name + " is closed.", () =>
             {
-                Tasks(); if (stuck && Bars.Confirm(r.Name + " didn\u2019t close.\n\nEnd it now? Work you didn\u2019t save in it is lost.")) Core.End(r);
+                Tasks(); if (stuck && Bars.Confirm(r.Name + " didn\u2019t close.\n\nEnd it now? Work you didn\u2019t save in it is lost.", "End it", true)) Core.End(r);
             });
         }
         // Where the memory goes, as one bar.

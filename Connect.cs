@@ -187,7 +187,7 @@ namespace Remixer
         }
         void Line(Net n)
         {
-            Button forget = !n.Saved || !wide ? null : Kit.Small("Forget", "Forget " + n.Name, () => { if (Bars.Confirm("Forget " + n.Name + "?\n\nYou\u2019ll need its password to join again.")) Do("Forgetting " + n.Name + "\u2026", () => Wifi.Forget(n) ? null : "Windows didn\u2019t let the app forget this network."); });
+            Button forget = !n.Saved || !wide ? null : Kit.Small("Forget", "Forget " + n.Name, () => { if (Bars.Confirm("Forget " + n.Name + "?\n\nYou\u2019ll need its password to join again.", "Forget", true)) Do("Forgetting " + n.Name + "\u2026", () => Wifi.Forget(n) ? null : "Windows didn\u2019t let the app forget this network."); });
             Button act = n.On ? Kit.Small("Disconnect", "Disconnect " + n.Name, () => Do("Disconnecting\u2026", () => { Wifi.Leave(n); Thread.Sleep(700); return null; })) : Kit.Small("Connect", "Connect " + n.Name, () => Go(n));
             var icon = new Border { Child = Glyph.Of("wifi", 20, n.On ? Ui.Accent : Ui.Text), Opacity = n.Signal > 66 ? 1 : n.Signal > 33 ? 0.7 : 0.45, Margin = new Thickness(0, 0, 12, 0), ToolTip = "Signal " + n.Signal + "%", Tag = "left" };
             Kit.Row(rows, n.Name, n.On ? "Connected" : n.Saved ? "Saved" : n.Secure ? "Needs a password" : "Open, no password", icon, forget, act);

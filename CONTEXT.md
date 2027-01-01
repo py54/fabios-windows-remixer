@@ -26,7 +26,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 
 ## What Fabio wants
 - Everything off until he turns it on. Switches act at once and can be undone.
-- Calm, Apple-like look: sidebar with plain line icons in the text colour, plain grey background, white cards. Only one accent colour: no coloured icon tiles, no glows or gradients (Fabio finds that AI-looking), segmented controls, system-blue default. Simple and not confusing.
+- Calm, Apple-like look: sidebar with plain line icons in the text colour, soft glass cards on the purple and blue glow (Fabio likes the glow), no coloured icon tiles (Fabio finds those AI-looking), segmented controls, system-blue default. Simple and not confusing.
 - Window buttons are our own icons: a dash, two squares and an X on the right. No Mac traffic lights.
 - Memory (private working set, like Task Manager), measured on GitHub: a window about 20 MB in use and 2 MB ten seconds after you leave it, the Dock about 4 MB at rest. `Ui.Rest`, `Ui.Busy` and `Ui.Idle` do that. Start still opens in about 80 ms after a rest, because it is made ahead of time. WPF can't run an open window in 10 MB.
 - Custom replacements in place of Windows ones. The Windows taskbar must stay hidden at the bottom edge while the Dock is on.
@@ -83,4 +83,5 @@ Good to know:
 - Dock like the Windows taskbar (1.0.14): a click on the app in front puts it down, middle click opens another, the menu lists the open windows, files dropped on an app open in it, files dropped on the Recycle Bin go there. Win+1 to Win+9 follow our Dock, Win+N opens our calendar.
 - Start search (1.0.14): sums (`StartMenu.Sum`), tools and paths you type, file search in Files (`--files <folder> <words>`), web search.
 - Still Windows' own, on purpose: Night light, hotspot, cast, second screen, clipboard history, Run, Task View and snapping. We only open them.
-- Updating screen (1.0.14): `Boot` in `Bars.cs`, full screen with bar and percent. The old version fills 0 to 80% (download, check, swap), starts the new one with `--updated` and stays until the new one's screen shows; that one fills the rest while it starts. Versions before 1.0.14 don't have the first half.
+- Updating screen (1.0.14): `Boot` in `Bars.cs`, full screen with bar and percent. The old version fills 0 to 90% (download, check; Cancel works until then, the files are swapped at 90%), starts the new one with `--updated` and stays until the new one's screen shows; that one fills the rest while it starts and waits for Okay. Versions before 1.0.14 don't have the first half.
+- Questions: always `Bars.Confirm` or `Kit.Ask` (first line = title, red button for what can't be undone), never MessageBox. MessageBox is only for unexpected errors.

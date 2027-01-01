@@ -35,8 +35,8 @@ namespace Remixer
         public static void PowerItems(ContextMenu m)
         {
             m.Items.Add(Item("Lock", () => Native.LockWorkStation())); m.Items.Add(Item("Sleep", () => Native.SetSuspendState(false, false, false)));
-            m.Items.Add(Item("Restart\u2026", () => { if (Confirm("Restart now? Save your work first.")) Core.Run("shutdown.exe", "/r /t 0"); })); m.Items.Add(Item("Shut down\u2026", () => { if (Confirm("Shut down now? Save your work first.")) Core.Run("shutdown.exe", "/s /t 0"); }));
-            m.Items.Add(Item("Sign out\u2026", () => { if (Confirm("Sign out now? Save your work first.")) Core.Run("shutdown.exe", "/l"); }));
+            m.Items.Add(Item("Restart\u2026", () => { if (Confirm("Restart now?\n\nSave your work first.", "Restart")) Core.Run("shutdown.exe", "/r /t 0"); })); m.Items.Add(Item("Shut down\u2026", () => { if (Confirm("Shut down now?\n\nSave your work first.", "Shut down")) Core.Run("shutdown.exe", "/s /t 0"); }));
+            m.Items.Add(Item("Sign out\u2026", () => { if (Confirm("Sign out now?\n\nSave your work first.", "Sign out")) Core.Run("shutdown.exe", "/l"); }));
         }
         static void Build()
         {
@@ -87,7 +87,7 @@ namespace Remixer
                 card.Say("Downloading version " + i.Version + "\u2026", false); Boot.Begin("updating"); ThreadPool.QueueUserWorkItem(_ =>
                 {
                     // Tick restarts the Dock.
-                    try { Updater.Install(i, Boot.Fill); updated = true; } catch { Boot.Stop(); card.Dispatcher.BeginInvoke((Action)(() => card.Say("Couldn\u2019t update. Check the internet and try again.", true))); }
+                    try { Updater.Install(i, Boot.Fill); updated = true; } catch (OperationCanceledException) { card.Dispatcher.BeginInvoke(shut); } catch { Boot.Stop(); card.Dispatcher.BeginInvoke((Action)(() => card.Say("Couldn\u2019t update. Check the internet and try again.", true))); }
                 });
             }, shut); ask = new AskWindow(card); if (!full) ask.Show();
         }
@@ -168,7 +168,7 @@ namespace Remixer
         }
 
         public static MenuItem Item(string t, Action a) { var i = new MenuItem { Header = t }; i.Click += (s, e) => a(); return i; }
-        public static bool Confirm(string t) { return MessageBox.Show(t, Core.AppName, MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK; }
+        public static bool Confirm(string t, string yes, bool danger = false) { return Kit.Ask(Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && !(w is BarWindow) && !(w is Pop)), t, false, yes, "Cancel", 0, danger) != null; } // not on a pop-up: those close when they lose the focus
     }
 
     public class BarWindow : Window
@@ -206,37 +206,51 @@ namespace Remixer
     public class Boot : BarWindow
     {
         const int Parts = 4; static int done; public static void Step() { Interlocked.Increment(ref done); } public static void Ready() { Interlocked.Exchange(ref done, Parts); }
-        // "startup" is the loading screen. An update uses two: "updating" in the old version, as far as Share, and "finishing" in the new one, for the rest.
-        const double Share = 0.8; static double goal, drawn; static volatile bool gone;
+        // "startup" is the loading screen. An update uses two: "updating" in the old version, up to Share, and "finishing" in the new one, for the rest.
+        const double Share = 0.9; static double goal, drawn; static volatile bool gone, cancelled;
         public static void Begin(string kind)
         {
-            if (kind == "startup" && !Opt.Is("boot", "Show")) return; gone = false; goal = drawn = 0;
+            if (kind == "startup" && !Opt.Is("boot", "Show")) return; gone = cancelled = false; goal = drawn = 0;
             var t = new Thread(() => { try { new Boot(kind).Show(); Dispatcher.Run(); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
         }
-        public static void Fill(double part) { goal = part * Share; } public static void Stop() { gone = true; }
+        // At 1 it waits for the bar: the Cancel button must be gone before the files change.
+        public static void Fill(double part)
+        {
+            goal = part * Share; for (int i = 0; part >= 1 && i < 200 && !cancelled && drawn < Share - 0.002; i++) Thread.Sleep(50);
+            if (cancelled) throw new OperationCanceledException();
+        }
+        public static void Stop() { gone = true; }
         // Starts the new version and stays until its screen covers this one, so the desktop never shows in between.
         public static void HandOver(string args)
         {
             for (int i = 0; i < 80 && drawn < Share - 0.01; i++) Thread.Sleep(100);
             Core.Open(Core.ExePath, args); for (int i = 0; i < 80 && !Native.IsWindowVisible(Native.FindWindow(null, "Remixer finishing")); i++) Thread.Sleep(100); Thread.Sleep(150);
         }
-        readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade;
+        readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew(); double line; long fade; int left = int.MaxValue; bool complete;
         Boot(string kind)
         {
-            bool old = kind == "updating", update = kind != "startup"; double from = line = kind == "finishing" ? Share : 0; int wide = update ? 420 : 320; if (update) Cursor = Cursors.None;
+            bool old = kind == "updating", update = kind != "startup"; double from = line = kind == "finishing" ? Share : 0; int wide = update ? 420 : 320;
             Title = "Remixer " + kind; Background = Ui.Bg; var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = wide }; Content = s; s.Children.Add(new Image { Source = Ui.Logo, Width = 96, Height = 96, Margin = new Thickness(0, 0, 0, 20) });
-            var t = Ui.T(update ? "Updating" : "Fabio\u2019s Windows Remixer", update ? 30 : 22, null, FontWeights.SemiBold); var d = Ui.T(update ? "Please keep your computer on." : "Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); s.Children.Add(d);
+            var t = Ui.T(update ? "Updating" : "Fabio\u2019s Windows Remixer", update ? 30 : 22, null, FontWeights.SemiBold); var d = Ui.T(update ? "Estimating the time left\u2026" : "Applying changes\u2026", 14, Ui.Dim); t.HorizontalAlignment = d.HorizontalAlignment = HorizontalAlignment.Center; d.Margin = new Thickness(0, 4, 0, 22); s.Children.Add(t); if (update) t.Margin = new Thickness(0, 0, 0, 22); else s.Children.Add(d);
             var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(6, wide * line) }; var bar = new Grid(); bar.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Track, Opacity = 0.5 }); bar.Children.Add(fill); s.Children.Add(bar);
-            var pct = Ui.T((int)(line * 100) + "%", 18, null, FontWeights.SemiBold); pct.HorizontalAlignment = HorizontalAlignment.Center; pct.Margin = new Thickness(0, 14, 0, 0); if (update) s.Children.Add(pct);
+            var pct = Ui.T(Math.Round(line * 100) + "%", 18, null, FontWeights.SemiBold); pct.HorizontalAlignment = HorizontalAlignment.Center; pct.Margin = new Thickness(0, 14, 0, 0); var button = new Button { Style = (Style)Application.Current.Resources["Small"], MinWidth = 110, HorizontalAlignment = HorizontalAlignment.Center };
+            if (update) { s.Children.Add(pct); s.Children.Add(d); s.Children.Add(button); } Action<string> say = x => { button.Content = x; System.Windows.Automation.AutomationProperties.SetName(button, x); }; say("Cancel"); if (!old) button.Visibility = Visibility.Hidden;
+            button.Click += (o, e) => { if (complete) fade = time.ElapsedMilliseconds; else { cancelled = gone = true; button.IsEnabled = false; } };
             var clock = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) }; clock.Tick += (o, e) =>
             {
                 long ms = time.ElapsedMilliseconds; if (fade == 0)
                 {
+                    Raise(); if (complete) return; // until you press Okay
                     double to = old ? goal : from + (1 - from) * Math.Min(1, (Math.Min(done, Parts) + Math.Min(0.8, ms / 4000.0)) / Parts); double more = (to - line) * 0.08; line += update ? Math.Min(more, 0.008) : more; // an update never runs ahead of the real work, and never jumps
-                    bool end = old ? gone : done >= Parts && line > 0.985 || ms > 12000; if (end && !old) line = 1; fill.Width = Math.Max(6, wide * line); pct.Text = Math.Round(line * 100) + "%"; drawn = line; Raise();
-                    if (end) fade = ms + (update && !old ? 500 : 0); return;
+                    bool end = old ? gone : done >= Parts && line > 0.985 || ms > 12000; if (end && !old) line = 1; fill.Width = Math.Max(6, wide * line); pct.Text = Math.Round(line * 100) + "%";
+                    if (old && line >= Share - 0.002) button.Visibility = Visibility.Hidden; drawn = line; // in this order: see Fill
+                    // The new version needs about 4 seconds to start. The number only goes down.
+                    if (!old) left = (int)Math.Max(1, 4 - ms / 1000); else if (ms > 600 && line > 0.01) left = (int)Math.Min(left, Math.Ceiling((Share - line) / line * ms / 1000) + 4);
+                    if (update && line >= 0.95) d.Text = "Finishing up\u2026"; else if (update && left < 36000) d.Text = "Estimated time left: " + (left < 60 ? left + "s" : left / 60 + "m " + left % 60 + "s");
+                    if (end && update && !old) { complete = true; t.Text = "Update complete!"; d.Text = "You have the newest version."; say("Okay"); button.Style = (Style)Application.Current.Resources["Primary"]; button.IsDefault = true; button.Visibility = Visibility.Visible; clock.Interval = TimeSpan.FromMilliseconds(200); Native.ForceForeground(Handle); button.Focus(); }
+                    else if (end) fade = ms; return;
                 }
-                double left = Math.Min(1, 1 - (ms - fade) / 450.0); if (left > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * left), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+                clock.Interval = TimeSpan.FromMilliseconds(16); double see = Math.Min(1, 1 - (ms - fade) / 450.0); if (see > 0) { Native.SetLayeredWindowAttributes(Handle, 0, (byte)(255 * see), 2); return; } clock.Stop(); Close(); Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             }; clock.Start();
         }
         public override void Place() { Left = Top = 0; Width = SystemParameters.PrimaryScreenWidth; Height = SystemParameters.PrimaryScreenHeight; Native.SetWindowLong(Handle, -20, Native.GetWindowLong(Handle, -20) | 0x80000); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); Raise(); }
@@ -446,7 +460,7 @@ namespace Remixer
                 if (i.Windows.Count > 1) { foreach (var x in i.Windows) { var h = x; var t = Native.TitleOf(h) ?? ""; m.Items.Add(Bars.Item(t == "" ? i.Name : t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t, () => Front(h))); } m.Items.Add(new Separator()); }
                 if (i.Launch != null) m.Items.Add(Bars.Item(i.Windows.Count > 0 ? "Open another" : "Open", () => Start(i)));
                 if (i.Launch != null && !i.Launch.StartsWith(Store) && !Directory.Exists(i.Launch)) { m.Items.Add(Bars.Item("Run as administrator", () => Bars.AsAdmin(i.Launch))); m.Items.Add(Bars.Item("Show in folder", () => Core.Open("explorer.exe", "/select,\"" + i.Launch + "\""))); }
-                if (i == trash) m.Items.Add(Bars.Item("Empty Recycle Bin\u2026", () => Bars.Aside(() => Native.SHEmptyRecycleBin(IntPtr.Zero, null, 0)))); // Windows asks first
+                if (i == trash) m.Items.Add(Bars.Item("Empty Recycle Bin\u2026", () => { if (Bars.Confirm("Empty the Recycle Bin?\n\nEverything in it is deleted forever. This can\u2019t be undone.", "Empty", true)) Bars.Aside(() => Native.SHEmptyRecycleBin(IntPtr.Zero, null, 1)); })); // 1: Windows doesn't ask again
                 if (i.Launch != null && !i.Pinned) m.Items.Add(Bars.Item("Keep in Dock", () => Keep(i.Launch)));
                 if (i.Pinned && i.Launch != null) m.Items.Add(Bars.Item("Remove from Dock", () => Remove(i)));
                 if (i.Windows.Count > 0) m.Items.Add(Bars.Item("Quit", () => { foreach (var h in i.Windows) Native.PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }));

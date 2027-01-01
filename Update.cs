@@ -46,13 +46,14 @@ namespace Remixer
                 using (var dst = File.Create(fresh))
                 {
                     var b = new byte[32768]; int n;
-                    while ((n = src.Read(b, 0, b.Length)) > 0) { dst.Write(b, 0, n); done += n; if (size > 0) progress(0.9 * done / size); }
+                    while ((n = src.Read(b, 0, b.Length)) > 0) { dst.Write(b, 0, n); done += n; if (size > 0) progress(0.95 * done / size); }
                 }
                 using (var sha = SHA256.Create()) using (var f = File.OpenRead(fresh))
                     if (!BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").Equals(i.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The download was damaged.");
-                progress(0.95); if (File.Exists(old)) File.Delete(old);
+                progress(1); // the last moment to cancel
+                if (File.Exists(old)) File.Delete(old);
                 File.Move(exe, old);
-                try { File.Move(fresh, exe); } catch { File.Move(old, exe); throw; } progress(1);
+                try { File.Move(fresh, exe); } catch { File.Move(old, exe); throw; }
             }
             catch { try { File.Delete(fresh); } catch { } throw; }
         }
