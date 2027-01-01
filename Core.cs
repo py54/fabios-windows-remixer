@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.20.0")]
-[assembly: AssemblyFileVersion("1.0.20.0")]
+[assembly: AssemblyVersion("1.0.21.0")]
+[assembly: AssemblyFileVersion("1.0.21.0")]
 
 namespace Remixer
 {
@@ -45,7 +45,7 @@ namespace Remixer
             {
                 try
                 {
-                    foreach (var o in Ops) if (!Core.Same(Core.Read(Root, o.Path, o.Name), o.Value)) return false;
+                    foreach (var o in Ops) { var now = Core.Read(Root, o.Path, o.Name); if (o.Value == null ? now != null : !Core.Same(now, o.Value)) return false; }
                     foreach (var s in Services)
                     {
                         var v = Core.Read(Registry.LocalMachine, Core.Svc + s, "Start");
@@ -74,7 +74,7 @@ namespace Remixer
                     }
                 }
             }
-            foreach (var o in Ops) using (var k = Root.CreateSubKey(o.Path)) k.SetValue(o.Name, o.Value);
+            foreach (var o in Ops) using (var k = Root.CreateSubKey(o.Path)) if (o.Value == null) k.DeleteValue(o.Name, false); else k.SetValue(o.Name, o.Value);
             foreach (var s in Services)
                 if (Core.Read(Registry.LocalMachine, Core.Svc + s, "Start") != null) { Core.Run("sc.exe", "config " + s + " start= disabled"); Core.Run("sc.exe", "stop " + s); }
             if (On != null)
@@ -148,9 +148,10 @@ namespace Remixer
             // Nothing can squeeze the memory of the core and drivers. Only a fresh start clears it, and with fast startup Shut down keeps it.
             new Tweak { Id="lean", Title="Lowest Windows memory", Desc="Shut down really clears the core of Windows, so starting takes a few seconds longer. Turns off five helper services; Windows\u2019 own troubleshooters stop working.", Recommended=true, Admin=true, Restart=true, Ops=new[] {
                 new RegOp("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power","HiberbootEnabled",0) }, Services=new[] { "DPS","PcaSvc","InventorySvc","whesvc","TrkWks" } },
-            new Tweak { Id="browserram", Title="Keep browsers near 1 GB", Desc="Chrome and Edge get a 1 GB memory limit. Old tabs go to sleep and reload when you open them.", Admin=true, Ops=new[] {
-                new RegOp("SOFTWARE\\Policies\\Google\\Chrome","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Google\\Chrome","HighEfficiencyModeEnabled",1),
-                new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsEnabled",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsTimeout",300) } },
+            new Tweak { Id="browserram", Title="Browser tabs never reload", Desc="Chrome keeps your tabs loaded and Edge rests them without reloading. Memory still shrinks with Keep idle apps small.", Admin=true, Ops=new[] {
+                // null takes the value away: a memory limit throws tabs out, and they load again. Same order as 1.0.20, so its undo still fits.
+                new RegOp("SOFTWARE\\Policies\\Google\\Chrome","TotalMemoryLimitMb",null), new RegOp("SOFTWARE\\Policies\\Google\\Chrome","HighEfficiencyModeEnabled",0),
+                new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","TotalMemoryLimitMb",null), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsEnabled",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsTimeout",300) } },
             new Tweak { Id="widgets", Title="Turn off Widgets", Desc="Removes the news panel and the browser processes behind it.", Recommended=true, Admin=true, Restart=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Dsh","AllowNewsAndInterests",0) } },
             new Tweak { Id="browsers", Title="Close browsers fully", Desc="Edge and Chrome stop running after you close them. They will say \u201cmanaged\u201d in their menus.", Recommended=true, Admin=true, Ops=new[] {

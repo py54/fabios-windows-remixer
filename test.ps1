@@ -37,7 +37,9 @@ $p = Start-Process $exe -PassThru; Start-Sleep 7; Check 'app opens' (!$p.HasExit
 Check 'nothing on at first' (!(Test-Path "$k\Backup"))
 Flip 'Stop background game recording'; Check 'switch turns on' ((Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled -eq 0)
 Flip 'Stop background game recording'; Check 'switch turns back off' ((Get-ItemProperty 'HKCU:\System\GameConfigStore' -ea 0).GameDVR_Enabled -eq $dvr0)
-Flip 'Keep browsers near 1 GB'; Check 'browser limit turns on' ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).TotalMemoryLimitMb -eq 1024)
+Flip 'Browser tabs never reload'; $chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Check 'browser tabs: switch turns on, no memory limit' ((Get-ItemProperty $chrome -ea 0).HighEfficiencyModeEnabled -eq 0 -and $null -eq (Get-ItemProperty $chrome).TotalMemoryLimitMb)
+# An update from 1.0.20 must take the old limit away.
+Set-ItemProperty $chrome TotalMemoryLimitMb 1024 -Type DWord; Set-ItemProperty $chrome HighEfficiencyModeEnabled 1; $p.CloseMainWindow() | Out-Null; Start-Sleep 3; $p = Start-Process $exe '--updated' -PassThru; Start-Sleep 12; Check 'update: the old browser limit is taken away' ($null -eq (Get-ItemProperty $chrome).TotalMemoryLimitMb -and (Get-ItemProperty $chrome).HighEfficiencyModeEnabled -eq 0)
 function Later { $e = Ui 'Later' $T::Button; if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1 }; $null -ne $e }
 $fast = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'; $fast0 = (Get-ItemProperty $fast -ea 0).HiberbootEnabled; $dps0 = (Get-Service DPS).StartType; Flip 'Lowest Windows memory'; Check 'restart: asks after a switch that needs it' ($null -ne (Ui 'Restart now' $T::Button)); Shot '01c-restart'; Check 'restart: Later closes it' (Later); Check 'lowest memory: turns on' ((Get-ItemProperty $fast).HiberbootEnabled -eq 0 -and (Get-Service DPS).StartType -eq 'Disabled' -and !$p.HasExited)
 Nav 'Debloat'; Shot '01b-debloat'; Flip 'Turn off Widgets'; Later | Out-Null; Check 'admin switch turns on' ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests -eq 0)
@@ -54,7 +56,7 @@ New-Item "$k\Style" -Force | Out-Null; Set-ItemProperty "$k\Style" theme Dark; S
 $p = Start-Process $exe '--page=5' -PassThru; Start-Sleep 6; Shot '15-undo-dark'
 $u = Ui 'Undo everything' $T::Button; if ($u) { $u.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 20; Check 'restart: asks after undo too' (Later); Start-Sleep 2 }; Shot '16-undone'; Check "undo: services and fast startup back ($dps0, $fast0)" ((Get-Service DPS).StartType -eq $dps0 -and (Get-ItemProperty $fast -ea 0).HiberbootEnabled -eq $fast0)
 Check 'undo: no backups left' (!(Get-ChildItem "$k\Backup" -ea 0) -and !(Get-ChildItem 'HKLM:\Software\FabiosWindowsRemixer\Backup' -ea 0)); Check 'undo: dock closed' ((Bars) -eq 0); Check 'undo: wallpaper back' ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -eq $wall0)
-Check 'undo: browser limit gone' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).TotalMemoryLimitMb); Check 'undo: widgets back' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests); if ($tray -ne 0) { Check 'undo: taskbar back' ([W]::IsWindowVisible($tray)) }
+Check 'undo: browser settings gone' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ea 0).HighEfficiencyModeEnabled); Check 'undo: widgets back' ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -ea 0).AllowNewsAndInterests); if ($tray -ne 0) { Check 'undo: taskbar back' ([W]::IsWindowVisible($tray)) }
 Get-Process FabiosWindowsRemixer -ea 0 | Stop-Process -Force
 }
 if ($env:PART -eq 'keys') {

@@ -59,7 +59,13 @@ namespace Remixer
             // Keep start-with-Windows pointing at this file, even if it was moved.
             if (Core.Look[0].Applied) Core.SetBarsAutostart(Core.Autostart);
             app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, Core.AppName); };
-            var win = new MainWindow(args.FirstOrDefault()); app.MainWindow = win; win.ContentRendered += (s, e) => Boot.Ready(); app.Run(win);
+            var win = new MainWindow(args.FirstOrDefault()); app.MainWindow = win; win.ContentRendered += (s, e) =>
+            {
+                Boot.Ready();
+                // An update can change what a switch does. One that is on gets the new values once; Windows asks for your OK.
+                var stale = args.Contains("--updated") ? Core.Everything.Where(t => t.Id == "browserram" && t.Applied && !t.IsSet).ToList() : new List<Tweak>();
+                if (stale.Count > 0) Core.Commit(stale, new List<Tweak>(), new List<StartupItem>());
+            }; app.Run(win);
             GC.KeepAlive(m); return 0;
         }
     }
