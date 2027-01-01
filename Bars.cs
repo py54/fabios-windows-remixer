@@ -197,7 +197,7 @@ namespace Remixer
         public IntPtr Handle; public double Scale { get { return Ui.Scale; } }
         public BarWindow()
         {
-            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; UseLayoutRounding = true;
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; UseLayoutRounding = true; TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display); // sharp text at 100% scale
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Inter"); Title = GetType().Name;
             SourceInitialized += (s, e) =>
             {
@@ -299,19 +299,19 @@ namespace Remixer
             app = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Ui.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 420, TextTrimming = TextTrimming.CharacterEllipsis };
             var c = B(clock = new TextBlock(), Dock.Right, "Calendar and notifications"); c.Click += (s, e) => Bars.OpenCalendar(); d.Children.Add(c);
             var q = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var x in new[] { "wifi", "sound" }) q.Children.Add(new Border { Child = Glyph.Of(x, 16), Margin = new Thickness(0, 0, 9, 0) });
+            foreach (var x in new[] { "wifi", "sound" }) q.Children.Add(new Border { Child = Glyph.Of(x, 18, null, 2), Margin = new Thickness(0, 0, 9, 0) });
             q.Children.Add(batt = new TextBlock { Margin = new Thickness(0, 0, 6, 0) });
             var g = new Grid { Width = 25, Height = 12, VerticalAlignment = VerticalAlignment.Center };
             g.Children.Add(new Border { BorderBrush = Ui.Dim, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 3, 0) });
             g.Children.Add(new Rectangle { Width = 2, Height = 5, Fill = Ui.Dim, HorizontalAlignment = HorizontalAlignment.Right });
             g.Children.Add(fill = new Rectangle { Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Ui.Text, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) }); q.Children.Add(g);
             var qb = B(q, Dock.Right, "Wi-Fi, sound and battery"); qb.Click += (s, e) => Bars.OpenQuick(); d.Children.Add(qb); qb.MouseWheel += (s, e) => { int up = e.Delta; System.Threading.Tasks.Task.Run(() => Native.Tap((byte)(up > 0 ? 0xAF : 0xAE))); }; // like the wheel on the Windows speaker icon
-            Button tray = null; tray = B(Glyph.Of("up", 14), Dock.Right, "Hidden icons"); tray.Click += async (s, e) =>
+            Button tray = null; tray = B(Glyph.Of("up", 16, null, 2), Dock.Right, "Hidden icons"); tray.Click += async (s, e) =>
             {
                 var l = await System.Threading.Tasks.Task.Run(() => Tray.Shown()); Action<string> open = async n => { if (!await System.Threading.Tasks.Task.Run(() => Tray.Open(n)) && n == null) Bars.SetTaskbar(true); };
                 if (l.Count == 0) { open(null); return; } var m = new ContextMenu(); foreach (var x in l) { var n = x; var t = n.Split('\n')[0].Trim(); m.Items.Add(Bars.Item(t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t, () => open(n))); } m.Items.Add(new Separator()); m.Items.Add(Bars.Item("All hidden icons", () => open(null))); Popup(m, tray);
             }; if (Opt.Is("tray", "Show")) d.Children.Add(tray);
-            var sb = B(Glyph.Of("search", 15), Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
+            var sb = B(Glyph.Of("search", 17, null, 2), Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
             update = B(new TextBlock { Text = "Update", FontWeight = FontWeights.SemiBold, Foreground = Ui.Accent }, Dock.Right, "Update ready"); update.Click += (s, e) => Bars.AskUpdate(); Offer(false); d.Children.Add(update);
             d.Children.Add(app);
         }
