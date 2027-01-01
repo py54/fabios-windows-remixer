@@ -126,13 +126,13 @@ namespace Remixer
         {
             var f = files.Split(','); var scheme = name == "Black" || name == "Inverted" ? "Windows " + name : name == "White" || name == "Your colour" ? "Windows Aero" : name;
             using (var k = Registry.CurrentUser.CreateSubKey(CursorKey)) { k.SetValue("", scheme); k.SetValue("Scheme Source", scheme == name ? 1 : 2); for (int i = 0; i < Shapes.Length; i++) k.SetValue(Shapes[i], i < f.Length ? f[i] : "", RegistryValueKind.ExpandString); }
-            Set(0x57, 0, IntPtr.Zero, 3);
+            Set(0x57, 0, IntPtr.Zero, 2);
         }
-        // 0x2029 is what Windows' own Settings app sends; Microsoft doesn't document it.
+        // 0x2029 is what Windows' own Settings app sends; Microsoft doesn't document it. Windows writes CursorBaseSize itself.
         public static int PointerSize
         {
             get { return Core.Read(Registry.CurrentUser, CursorKey, "CursorBaseSize") as int? ?? 32; }
-            set { using (var k = Registry.CurrentUser.CreateSubKey(CursorKey)) k.SetValue("CursorBaseSize", value); using (var k = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Accessibility")) k.SetValue("CursorSize", (value - 32) / 16 + 1); Set(0x2029, 0, (IntPtr)value, 1); }
+            set { using (var k = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Accessibility")) k.SetValue("CursorSize", (value - 32) / 16 + 1); Set(0x2029, 0, (IntPtr)value, 1); }
         }
 
         // ---- Screen off and sleep, in minutes. 0 = never.

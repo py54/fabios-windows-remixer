@@ -39,7 +39,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.5.0)
+## Where things stand (31 Dec 2026, version 1.6.0)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
@@ -55,6 +55,9 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Desktop menu (1.5.0): a mouse hook that only exists while the pointer is over the desktop. Shift, or "More options", gives the one from Windows. "Remove from desktop" moves files to `FabiosWindowsRemixer\Off the desktop` in the user folder and hides the Recycle Bin and the like the way Windows does; Customize lists them with "Put back". Undo everything and Uninstall put them back too.
 - Start with Windows: the Run key has `--bars --boot`; `--boot` shows the loading screen (`Boot` in `Bars.cs`, at most 12 seconds). Windows' own wait for startup apps (`Explorer\Serialize`) is set to 0 and restored when it is turned off.
 - Nothing stays under the top bar: `KeepBelow` moves such a window down. Not maximised or full-screen windows, and never Roblox.
+- Storage cleaner (1.6.0): `Cleaner` in `Settings.cs`, on the Storage page. A fixed list of places, never the user's own files. A folder is renamed first, so one that is in use stays whole. Temporary files only after two days.
+- Cursor (1.6.0): style, size, shadow, trail and so on are on Mouse and keyboard. A colour of your own is made by Windows' Settings; its files then show up as "Your colour".
+- Memory bar (1.6.0): "Windows core and drivers" is the kernel pools, "Shared by apps, and graphics" is what is left over (not measured piece by piece). "Free up" (`Core.FreeUp`) empties the working sets of this account's background apps, never the app in front and never Roblox. Windows can't idle in 50 MB, or both parts under 1 GB: told Fabio on 31 Dec 2026.
 - Dock order: `DockOrder` in the app's key.
 - Settings changes what Windows lets a normal user change; the rest is under "Only in Windows itself". These are the user's own choices, so Undo doesn't cover them.
 - Never tried for real: joining a new Wi-Fi network, adding a Bluetooth device, uninstalling from the Apps page. GitHub's machine has no Wi-Fi or Bluetooth.
