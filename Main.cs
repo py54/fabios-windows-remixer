@@ -37,7 +37,7 @@ namespace Remixer
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             Ui.Init(app);
             if (args.Length > 0 && args[0] == "--bars") return Bars.Run(app, args.Contains("--boot"));
-            if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault())); }
+            if (args.Length > 0 && args[0] == "--files") { app.DispatcherUnhandledException += (s, e) => { e.Handled = true; MessageBox.Show(e.Exception.Message, "Files"); }; return app.Run(new FilesWindow(args.Skip(1).FirstOrDefault(), args.Skip(2).FirstOrDefault())); }
 
             if (args.Length > 0 && args[0].StartsWith("--settings"))
             {

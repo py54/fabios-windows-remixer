@@ -65,6 +65,33 @@ namespace Remixer
             new Link("Windows Update","update","updates"), new Link("About this PC","about","specs name version") };
     }
 
+    // The small icons of Discord, Steam and the like live on the Windows taskbar. It is shown for a moment, still fully see-through, because Windows only answers for a visible one.
+    public static class Tray
+    {
+        public static volatile bool Busy;
+        static T Peek<T>(Func<List<AutomationElement>, T> use)
+        {
+            var h = Native.FindWindow("Shell_TrayWnd", null); if (h == IntPtr.Zero) return default(T); Busy = true;
+            try
+            {
+                if (!Bars.ShowTaskbar) Native.ShowWindow(h, 8); var l = new List<AutomationElement>();
+                for (int i = 0; i < 40 && l.Count == 0; i++) { try { l = AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.NormalButton")).Cast<AutomationElement>().ToList(); } catch { } if (l.Count == 0) Thread.Sleep(50); }
+                return use(l);
+            }
+            finally { Busy = false; if (!Bars.ShowTaskbar) Core.HideTaskbar(); }
+        }
+        // The ones Windows keeps on the taskbar itself. The rest is in its list of hidden icons.
+        public static List<string> Shown() { return Peek(l => l.Where(x => x.Current.AutomationId == "NotifyItemIcon").Select(x => x.Current.Name).Where(n => n != "").ToList()) ?? new List<string>(); }
+        // Without a name it opens the hidden ones, in Windows' own list, where left and right clicks both work.
+        public static bool Open(string name)
+        {
+            return Peek(l =>
+            {
+                var b = l.FirstOrDefault(x => name == null ? x.Current.AutomationId == "SystemTrayIcon" : x.Current.Name == name); if (b == null) return false; ((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke(); Thread.Sleep(300); return true;
+            });
+        }
+    }
+
     // Volume and brightness
     public static class Hardware
     {
@@ -196,7 +223,7 @@ namespace Remixer
             var img = new Image { Width = 40, Height = 40 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.LowQuality); Icons.Into(img, "app:" + a.Id, "shell:AppsFolder\\" + a.Id, Px, 4); // already the right size, so drawing it is cheap
             var s = new StackPanel { Width = 82 }; s.Children.Add(img); s.Children.Add(new TextBlock { Text = a.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxHeight = 33, Margin = new Thickness(0, 6, 0, 0) });
             var b = new Button { Style = (Style)FindResource("Tile"), Content = s, Height = 98, ToolTip = a.Name }; AutomationProperties.SetName(b, a.Name); b.Click += (o, e) => Launch(a);
-            b.MouseRightButtonUp += (o, e) => { var pin = Bars.Pinned(a.Name); var m = new ContextMenu { PlacementTarget = b }; m.Items.Add(Bars.Item("Open", () => { Adding = false; Launch(a); })); m.Items.Add(pin == null ? Bars.Item("Keep in Dock", () => DockBar.Add(a)) : Bars.Item("Remove from Dock", () => DockBar.Remove(pin))); m.IsOpen = true; e.Handled = true; }; return b;
+            b.MouseRightButtonUp += (o, e) => { var pin = Bars.Pinned(a.Name); var m = new ContextMenu { PlacementTarget = b }; m.Items.Add(Bars.Item("Open", () => { Adding = false; Launch(a); })); m.Items.Add(pin == null ? Bars.Item("Keep in Dock", () => DockBar.Add(a)) : Bars.Item("Remove from Dock", () => DockBar.Remove(pin))); m.Items.Add(new Separator()); m.Items.Add(Bars.Item("Run as administrator", () => { Shut(); Bars.AsAdmin("shell:AppsFolder\\" + a.Id); })); m.Items.Add(Bars.Item("Uninstall\u2026", () => { Shut(); SettingsWindow.Go("apps"); })); m.IsOpen = true; e.Handled = true; }; return b;
         }
         void Section(StackPanel to, string t, IEnumerable<AppItem> l) { var h = Ui.T(t, 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); to.Children.Add(h); var w = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; foreach (var a in l) w.Children.Add(Tile(a)); to.Children.Add(w); }
         void Fill()
@@ -214,14 +241,29 @@ namespace Remixer
             body.Children.Clear(); scroll.Content = body; scroll.ScrollToTop();
             Func<string, bool> hit = s => CultureInfo.CurrentCulture.CompareInfo.IndexOf(s, q, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
             var found = apps.Where(a => hit(a.Name)).OrderBy(a => a.Name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1).Take(30).ToList(); var links = Link.All.Where(l => hit(l.Name) || hit(l.Words)).Take(6).ToList();
-            if (found.Count > 0) { Section(body, "Apps", found); first = () => Launch(found[0]); }
+            Action<string, Action> line = (t, go) => { var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = t, FontSize = 14, Margin = new Thickness(6, 2, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis }, HorizontalContentAlignment = HorizontalAlignment.Left }; AutomationProperties.SetName(b, t); b.Click += (s, e) => go(); body.Children.Add(b); };
+            var sum = Adding ? null : Sum(q); if (sum != null) { Action copy = () => { try { Clipboard.SetText(sum); } catch { } Shut(); }; line("= " + sum + "   (click to copy)", copy); first = copy; }
+            if (found.Count > 0) { Section(body, "Apps", found); first = () => Launch(found[0]); } if (Adding) { if (found.Count == 0) body.Children.Add(Ui.T("No app matches \u201c" + q + "\u201d.", 14, Ui.Dim)); return; }
             if (links.Count > 0)
             {
                 var h = Ui.T("Settings", 13, Ui.Dim, FontWeights.SemiBold); h.Margin = new Thickness(8, 0, 0, 4); body.Children.Add(h);
                 foreach (var x in links) { var l = x; var b = new Button { Style = (Style)FindResource("Tile"), Content = new TextBlock { Text = l.Name, FontSize = 14, Margin = new Thickness(6, 2, 0, 2) }, HorizontalContentAlignment = HorizontalAlignment.Left }; b.Click += (s, e) => { Shut(); l.Open(); }; body.Children.Add(b); }
                 if (first == null) first = () => { Shut(); links[0].Open(); };
             }
-            if (first == null) body.Children.Add(Ui.T("No apps or settings match \u201c" + q + "\u201d.", 14, Ui.Dim));
+            var h2 = Ui.T("More", 13, Ui.Dim, FontWeights.SemiBold); h2.Margin = new Thickness(8, 8, 0, 4); body.Children.Add(h2); var run = Runs(q); if (run != null) { Action go = () => { Shut(); Core.Open(run); }; line("Open " + run, go); if (first == null) first = go; }
+            Action files = () => { Shut(); Core.Open(Core.Exe, "--files \"" + Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\" \"" + q.Replace("\"", "").TrimEnd('\\') + "\""); }; line("Search your files for \u201c" + q + "\u201d", files); if (first == null) first = files;
+            line("Search the web for \u201c" + q + "\u201d", () => { Shut(); Core.Open("https://www.google.com/search?q=" + Uri.EscapeDataString(q)); });
+        }
+        // 12*3 gives 36. Null if it isn't a sum.
+        public static string Sum(string q)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(q, @"^[\d\s.,()+\-*/]*\d[\d\s.,()+\-*/]*$") || !System.Text.RegularExpressions.Regex.IsMatch(q, @"\d\s*\)*\s*[+\-*/]")) return null;
+            try { var t = System.Text.RegularExpressions.Regex.Replace(q.Replace(',', '.'), @"\d+(\.\d+)?", m => m.Value.Contains(".") ? m.Value : m.Value + ".0"); using (var d = new System.Data.DataTable { Locale = CultureInfo.InvariantCulture }) { var v = Convert.ToDouble(d.Compute(t, null), CultureInfo.InvariantCulture); return double.IsNaN(v) || double.IsInfinity(v) ? null : Math.Round(v, 10).ToString("0.##########"); } } catch { return null; }
+        }
+        // A folder or file you typed, or a tool such as regedit.
+        static string Runs(string q)
+        {
+            try { var p = Environment.ExpandEnvironmentVariables(q.Trim('"')); if (System.IO.Path.IsPathRooted(p)) return System.IO.File.Exists(p) || System.IO.Directory.Exists(p) ? p : null; if (p.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) return null; foreach (var d in new[] { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) }) foreach (var e in new[] { "", ".exe", ".msc", ".cpl" }) if (System.IO.File.Exists(System.IO.Path.Combine(d, p + e))) return p + e; } catch { } return null;
         }
     }
 
@@ -235,6 +277,9 @@ namespace Remixer
             Big(u, "moon", "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
             Big(u, "bolt", "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
             Big(u, "crop", "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "lock", "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
+            Big(u, "pc", "Second screen", "Mirror or extend", null, () => { Shut(); Core.Open("DisplaySwitch.exe"); }); Big(u, "video", "Cast", "To a TV or screen", null, () => { Shut(); Core.Open("ms-settings-connectabledevices:devicediscovery"); });
+            Big(u, "sun", "Night light", "In Windows", null, () => { Shut(); Core.Open("ms-settings:nightlight"); }); Big(u, "cloud", "Hotspot", "In Windows", null, () => { Shut(); Core.Open("ms-settings:network-mobilehotspot"); });
+            var play = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 4) }; play.Children.Add(Pill("Back", () => Native.Tap(0xB1))); play.Children.Add(Pill("Play or pause", () => Native.Tap(0xB3))); play.Children.Add(Pill("Next", () => Native.Tap(0xB0))); play.Children.Add(Pill("Mute", () => Native.Tap(0xAD))); s.Children.Add(play);
             s.Children.Add(Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 150)); s.Children.Add(Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 150));
             var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); SettingsWindow.Go("wifi"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
         }
@@ -341,7 +386,7 @@ namespace Remixer
             {
                 bool lone = !other; other = true; Action a = null;
                 if (vk == eaten) return (IntPtr)1;
-                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if (vk == 'S' && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; else if (vk == 'I' && Opt.Is("settings", "Custom")) a = () => SettingsWindow.Go("wifi"); }
+                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if ((vk == 'S' || vk == 'Q') && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; else if (vk == 'N') a = Bars.OpenCalendar; else if (vk >= '1' && vk <= '9') a = () => Bars.Nth(vk - '0'); else if (vk == 'I' && Opt.Is("settings", "Custom")) a = () => SettingsWindow.Go("wifi"); }
                 if (a != null) { mask = true; eaten = vk; ui.BeginInvoke(a); return (IntPtr)1; }
             }
             else if (down && vk == 0x1B && Native.CtrlShift() && Opt.Is("tasks", "Custom")) { if (vk != eaten) { eaten = vk; ui.BeginInvoke((Action)Bars.OpenTasks); } return (IntPtr)1; }

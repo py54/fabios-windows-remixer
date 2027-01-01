@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-$refs = 'PresentationFramework','PresentationCore','WindowsBase','UIAutomationTypes','UIAutomationProvider' | % { "/r:$fw\WPF\$_.dll" }
-$refs += 'System','System.Core','System.Xaml','System.Windows.Forms','System.Drawing','System.Management','System.IO.Compression','System.IO.Compression.FileSystem' | % { "/r:$fw\$_.dll" }
+$refs = 'PresentationFramework','PresentationCore','WindowsBase','UIAutomationTypes','UIAutomationProvider','UIAutomationClient' | % { "/r:$fw\WPF\$_.dll" }
+$refs += 'System','System.Core','System.Xaml','System.Windows.Forms','System.Drawing','System.Management','System.Data','System.Xml','System.IO.Compression','System.IO.Compression.FileSystem' | % { "/r:$fw\$_.dll" }
 # Bluetooth, the Wi-Fi switch and Store apps come from the parts of Windows 10 and 11 that ship with Windows itself
 $refs += 'System.Runtime','System.Runtime.WindowsRuntime','System.Runtime.InteropServices.WindowsRuntime' | % { "/r:$fw\$_.dll" }
 $refs += 'Foundation','Devices','Management','ApplicationModel','System','Storage','UI','Data' | % { "/r:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }

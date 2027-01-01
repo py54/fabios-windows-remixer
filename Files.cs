@@ -30,8 +30,9 @@ namespace Remixer
         readonly Stack<string> back = new Stack<string>(), forward = new Stack<string>(); readonly Stack<Func<bool>> undo = new Stack<Func<bool>>(); readonly Dictionary<string, RadioButton> places = new Dictionary<string, RadioButton>(StringComparer.OrdinalIgnoreCase);
         string here, pick; List<Item> all = new List<Item>(); volatile int load; bool syncing, deep, tiles, desc; string sort; FileSystemWatcher watch; readonly DispatcherTimer changed = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
 
-        public FilesWindow(string start)
+        public FilesWindow(string start, string look4 = null)
         {
+            if (!string.IsNullOrWhiteSpace(look4)) Loaded += (s, e) => Dispatcher.BeginInvoke((Action)(() => { find.Text = look4; Search(); }), DispatcherPriority.ApplicationIdle);
             Width = Math.Min(1040, SystemParameters.WorkArea.Width - 20); Height = Math.Min(660, SystemParameters.WorkArea.Height - 20); MinWidth = 760; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterScreen; Icon = Ui.Logo; Grid main; StackPanel side; Chrome.Dress(this, 200, out side, out main);
             sort = Core.Read(Registry.CurrentUser, Saved, "sort") as string ?? "Name"; desc = Core.Same(Core.Read(Registry.CurrentUser, Saved, "desc"), 1); tiles = Core.Same(Core.Read(Registry.CurrentUser, Saved, "tiles"), 1);
             var u = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); var std = new StackPanel(); side.Children.Add(Head("Places")); side.Children.Add(std); side.Children.Add(quick); side.Children.Add(drives);
@@ -269,7 +270,7 @@ namespace Remixer
             else return; m.IsOpen = true;
         }
         void Terminal() { bool wt = File.Exists(IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft\\WindowsApps\\wt.exe")); Launch(wt ? "wt.exe" : "powershell.exe", wt ? "-d ." : null); }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHObjectProperties(IntPtr h, uint what, string path, string page);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool SHObjectProperties(IntPtr h, uint what, string path, string page);
         void Properties() { var p = Picked; if (p.Count == 0 && here == Pc) return; SHObjectProperties(new WindowInteropHelper(this).Handle, 2, p.Count > 0 ? p[0].Path : here, null); }
         void CopyPath() { var p = Picked; try { Clipboard.SetText(p.Count == 0 ? here : string.Join("\r\n", p.Select(i => "\"" + i.Path + "\""))); status.Text = "Path copied."; } catch { status.Text = "Another app is using the clipboard. Try again."; } }
         readonly HashSet<string> cut = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
