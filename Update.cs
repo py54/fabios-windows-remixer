@@ -29,7 +29,7 @@ namespace Remixer
         {
             for (int i = 0; ; i++) try
             {
-                long n; string s; using (var r = new StreamReader(Get(Root + "latest/download/latest.txt", 6000, out n))) s = r.ReadToEnd();
+                long n; string s; using (var r = new StreamReader(Get(Root + "latest/download/version.txt", 6000, out n))) s = r.ReadToEnd();
                 Failed = false; var p = s.Trim().Split(' '); var v = new Version(p[0]);
                 return p.Length == 2 && p[1].Length == 64 && v > Current ? new Info { Version = v, Hash = p[1] } : null;
             }

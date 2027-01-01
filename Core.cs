@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.0.13.0")]
+[assembly: AssemblyFileVersion("1.0.13.0")]
 
 namespace Remixer
 {
@@ -28,7 +28,7 @@ namespace Remixer
     public class Tweak
     {
         public string Id, Title, Desc;
-        public bool Admin, Recommended;
+        public bool Admin, Recommended, Restart; // Restart: only works fully after one
         public RegOp[] Ops = new RegOp[0];
         public string[] Services = new string[0];
         public Func<bool> Check;
@@ -142,10 +142,13 @@ namespace Remixer
                 new RegOp(CV+"Search","BingSearchEnabled",0), new RegOp(CV+"SearchSettings","IsDynamicSearchBoxEnabled",0) } },
             new Tweak { Id="nags", Title="Stop Windows nagging", Desc="No \u201cfinish setting up\u201d screens, personal ads or suggestions in Start and File Explorer.", Recommended=true, Ops=new[] {
                 new RegOp(CV+"AdvertisingInfo","Enabled",0), new RegOp(CV+"UserProfileEngagement","ScoobeSystemSettingEnabled",0), new RegOp(Adv,"Start_IrisRecommendations",0), new RegOp(Adv,"ShowSyncProviderNotifications",0) } },
+            // Nothing can squeeze the memory of the core and drivers. Only a fresh start clears it, and with fast startup Shut down keeps it.
+            new Tweak { Id="lean", Title="Lowest Windows memory", Desc="Shut down really clears the core of Windows, so starting takes a few seconds longer. Turns off five helper services; Windows\u2019 own troubleshooters stop working.", Recommended=true, Admin=true, Restart=true, Ops=new[] {
+                new RegOp("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power","HiberbootEnabled",0) }, Services=new[] { "DPS","PcaSvc","InventorySvc","whesvc","TrkWks" } },
             new Tweak { Id="browserram", Title="Keep browsers near 1 GB", Desc="Chrome and Edge get a 1 GB memory limit. Old tabs go to sleep and reload when you open them.", Admin=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Google\\Chrome","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Google\\Chrome","HighEfficiencyModeEnabled",1),
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","TotalMemoryLimitMb",1024), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsEnabled",1), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","SleepingTabsTimeout",300) } },
-            new Tweak { Id="widgets", Title="Turn off Widgets", Desc="Removes the news panel and the browser processes behind it.", Recommended=true, Admin=true, Ops=new[] {
+            new Tweak { Id="widgets", Title="Turn off Widgets", Desc="Removes the news panel and the browser processes behind it.", Recommended=true, Admin=true, Restart=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Dsh","AllowNewsAndInterests",0) } },
             new Tweak { Id="browsers", Title="Close browsers fully", Desc="Edge and Chrome stop running after you close them. They will say \u201cmanaged\u201d in their menus.", Recommended=true, Admin=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","StartupBoostEnabled",0), new RegOp("SOFTWARE\\Policies\\Microsoft\\Edge","BackgroundModeEnabled",0),
@@ -153,7 +156,7 @@ namespace Remixer
             new Tweak { Id="services", Title="Turn off usage reporting and offline maps", Desc="Two Windows services that games never need.", Recommended=true, Admin=true, Services=new[] { "DiagTrack","MapsBroker" } },
             new Tweak { Id="storebg", Title="Block Store apps in the background", Desc="Fewer processes, but alarms and messages from Store apps won\u2019t arrive while they\u2019re closed.", Admin=true, Ops=new[] {
                 new RegOp("SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy","LetAppsRunInBackground",2) } },
-            new Tweak { Id="svchost", Title="Group Windows services together", Desc="Cuts dozens of svchost processes after a restart. If one service crashes, its group goes too.", Admin=true, Ops=new[] {
+            new Tweak { Id="svchost", Title="Group Windows services together", Desc="Cuts dozens of svchost processes after a restart. If one service crashes, its group goes too.", Admin=true, Restart=true, Ops=new[] {
                 new RegOp("SYSTEM\\CurrentControlSet\\Control","SvcHostSplitThresholdInKB",(int)Math.Min(int.MaxValue, Native.Memory().ullTotalPhys/1024 + 1024*1024)) } },
         };
 
@@ -375,6 +378,7 @@ namespace Remixer
                     var p = a.Split(new[] { ':' }, 4);
                     if (p[0] == "on") Speed.First(t => t.Admin && t.Id == p[1]).Apply();
                     else if (p[0] == "off") Speed.First(t => t.Admin && t.Id == p[1]).Revert();
+                    else if (p[0] == "cache") { if (!Native.EmptyCache()) bad++; }
                     else if (p[0] == "signout") { if (!Native.SignOut(int.Parse(p[1]))) bad++; }
                     else if (p[0] == "st") SetStartup(p[1], Encoding.UTF8.GetString(Convert.FromBase64String(p[3])), p[2] == "1");
                 }
@@ -474,6 +478,12 @@ namespace Remixer
             double was = Native.Memory().ullAvailPhys; int front, mine = Native.SessionOf(Process.GetCurrentProcess().Id); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out front);
             foreach (var p in Native.Processes()) if (p.Session == mine && p.Pid != front && !p.Name.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase)) Native.Squeeze(p.Pid);
             Thread.Sleep(1500); return Math.Max(0, Native.Memory().ullAvailPhys - was);
+        }
+        // The files Windows keeps in memory. Needs admin.
+        public static string EmptyCache()
+        {
+            try { using (var p = Process.Start(new ProcessStartInfo(Exe, "--admin cache") { UseShellExecute = true, Verb = "runas" })) { p.WaitForExit(); return p.ExitCode == 0 ? null : "Windows didn\u2019t allow that."; } }
+            catch { return "Nothing changed. Windows needs your OK on the admin prompt."; }
         }
         // For an app that didn't close when asked.
         public static bool End(Running r)
@@ -584,6 +594,17 @@ namespace Remixer
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder s, ref int n);
+        [DllImport("kernel32.dll")] static extern bool SetSystemFileCacheSize(IntPtr min, IntPtr max, int flags);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, int access, out IntPtr t);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string s, string n, out long l);
+        [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PRIV { public int n; public long id; public int on; }
+        [DllImport("advapi32.dll")] static extern bool AdjustTokenPrivileges(IntPtr t, bool off, ref PRIV p, int z, IntPtr a, IntPtr b);
+        public static bool EmptyCache()
+        {
+            IntPtr t; if (!OpenProcessToken(GetCurrentProcess(), 0x28, out t)) return false; var p = new PRIV { n = 1, on = 2 }; LookupPrivilegeValue(null, "SeIncreaseQuotaPrivilege", out p.id); AdjustTokenPrivileges(t, false, ref p, 0, IntPtr.Zero, IntPtr.Zero); CloseHandle(t);
+            return SetSystemFileCacheSize((IntPtr)(-1), (IntPtr)(-1), 0);
+        }
         [DllImport("kernel32.dll")] static extern bool K32EmptyWorkingSet(IntPtr h);
         public static void Squeeze(int pid) { var h = OpenProcess(0x1100, false, pid); if (h == IntPtr.Zero) return; K32EmptyWorkingSet(h); CloseHandle(h); }
         [StructLayout(LayoutKind.Sequential)] struct PERF { public int size; public IntPtr commit, limit, peak, phys, avail, cache, kernel, paged, nonpaged, page; public int handles, processes, threads; }

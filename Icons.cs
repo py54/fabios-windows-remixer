@@ -56,7 +56,7 @@ namespace Remixer
         readonly ScaleTransform[] panes = new ScaleTransform[4]; readonly RotateTransform turn = new RotateTransform();
         public WinLogo(double size, Brush fill)
         {
-            Width = Height = size; RenderTransform = turn; RenderTransformOrigin = new Point(0.5, 0.5); double pane = size * 0.47;
+            Width = Height = size; RenderTransform = turn; RenderTransformOrigin = new Point(0.5, 0.5); double pane = size * 0.41;
             for (int i = 0; i < 4; i++) Children.Add(new Rectangle { Width = pane, Height = pane, RadiusX = size * 0.07, RadiusY = size * 0.07, Fill = fill, HorizontalAlignment = i % 2 == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = i < 2 ? VerticalAlignment.Top : VerticalAlignment.Bottom, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = panes[i] = new ScaleTransform() });
         }
         public void Play(bool spin)

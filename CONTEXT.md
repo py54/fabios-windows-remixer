@@ -3,11 +3,12 @@
 One small Windows 11 app (C# 5, WPF, .NET Framework 4.8, no packages) that speeds up Windows and replaces parts of its look. Made for Fabio's Lenovo T490, used for gaming.
 
 ## Ship an update
-1. Edit the code, raise `AssemblyVersion` and `AssemblyFileVersion` in `Core.cs`, push to `main`.
-2. GitHub Actions (`build.yml`) builds it on Windows, runs it, and publishes a release with `FabiosWindowsRemixer.exe` and `latest.txt` (version and SHA-256).
-3. The installed app checks `latest.txt` and asks "Do you want to update right now?" at the top right. Yes: it swaps its own file in place and restarts. Not now: a small button stays there.
+1. Edit the code, run `bump.ps1` (raises the version in `Core.cs` by one), push to `main`.
+2. GitHub Actions (`build.yml`) builds it on Windows, runs it, and publishes a release with `FabiosWindowsRemixer.exe` and `version.txt` (version and SHA-256).
+3. The installed app checks `version.txt` and asks "Do you want to update right now?" at the top right. Yes: it swaps its own file in place and restarts. Not now: a small button stays there.
 
-Versions are major.minor.bugfix: fixes raise the last number, new features the middle one, a redesign or breaking change the first.
+Versions (Fabio's rule since 1.0.13): every update is one higher. After 1.0.99 comes 1.1.0, after 1.99.99 comes 2.0.0. The 12 older versions were renumbered: 1.1.0=1.0.1, 1.1.1=1.0.2, 1.1.2=1.0.3, 1.1.3=1.0.4, 1.2.0=1.0.5, 1.2.1=1.0.6, 1.2.2=1.0.7, 1.3.0=1.0.8, 1.3.1=1.0.9, 1.4.0=1.0.10, 1.5.0=1.0.11, 1.6.0=1.0.12 (their exe files still show the old number, and so do notes below).
+Apps with an old number read `latest.txt`, which always points to release `v1.6.1`, the bridge to the new numbers. Never delete it. The repository must stay public, or the app can't update.
 
 No version bump means no release. Screenshots from the last run on real Windows are on the `ci-shots` branch.
 
@@ -39,7 +40,7 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Never weaken Defender, Windows Update or Memory Integrity.
 - Anything new that changes Windows goes in as a `Tweak` so Undo covers it.
 
-## Where things stand (31 Dec 2026, version 1.6.0)
+## Where things stand (31 Dec 2026, version 1.0.13)
 - Start opens in about 65 ms on GitHub's machine (1.1.3 took about 350 to 420 ms). No fade or slide on pop-ups: measured, each frame is costly without the graphics chip.
 - Files: path you can click or type, This PC with free space, sorting, picture view, search inside folders, drag and drop, undo for rename and move, new text file, ZIP, Open with, Properties, Terminal, Quick access pins, live refresh, and the full Windows menu under "More options". It has no tabs and no preview pane. Undo doesn't cover delete (use the Recycle Bin) or copy.
 - Speed page starts with "Free up memory": other accounts still signed in, open apps, startup apps, restart.
@@ -58,6 +59,8 @@ No version bump means no release. Screenshots from the last run on real Windows 
 - Storage cleaner (1.6.0): `Cleaner` in `Settings.cs`, on the Storage page. A fixed list of places, never the user's own files. A folder is renamed first, so one that is in use stays whole. Temporary files only after two days.
 - Cursor (1.6.0): style, size, shadow, trail and so on are on Mouse and keyboard. A colour of your own is made by Windows' Settings; its files then show up as "Your colour".
 - Memory bar (1.6.0): "Windows core and drivers" is the kernel pools, "Shared by apps, and graphics" is what is left over (not measured piece by piece). "Free up" (`Core.FreeUp`) empties the working sets of this account's background apps, never the app in front and never Roblox. Windows can't idle in 50 MB, or both parts under 1 GB: told Fabio on 31 Dec 2026.
+- Restart pop-up: a `Tweak` with `Restart=true` asks after it is turned on or off.
+- Core and driver memory (pools) can't be squeezed by an app, measured on GitHub; only a fresh start clears it. "Lowest Windows memory" therefore turns fast startup off. "Empty Windows' file cache" works (305 to 0 MB) but fills again.
 - Dock order: `DockOrder` in the app's key.
 - Settings changes what Windows lets a normal user change; the rest is under "Only in Windows itself". These are the user's own choices, so Undo doesn't cover them.
 - Never tried for real: joining a new Wi-Fi network, adding a Bluetooth device, uninstalling from the Apps page. GitHub's machine has no Wi-Fi or Bluetooth.

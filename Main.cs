@@ -268,12 +268,14 @@ namespace Remixer
         void Row(StackPanel g, string t, string d, params FrameworkElement[] right) { Kit.Row(g, t, d, right); }
         new TextBlock Tag(string s) { var t = Ui.T(s, 13, Ui.Dim); t.Margin = new Thickness(14, 0, 10, 0); return t; }
 
+        bool restart; // the change that runs now needs one
+        void AskRestart() { restart = false; if (Kit.Ask(this, "For these changes to be in effect, please restart.\n\nSave your work first.", false, "Restart now", "Later") != null) Core.Run("shutdown.exe", "/r /t 0"); }
         async void Work(string doing, Func<string> job, string done, Action after = null)
         {
             busy = true; go.IsEnabled = false; list.IsHitTestVisible = false; status.Text = doing; string r;
             try { r = await Task.Run(job); } catch (Exception e) { r = "That didn\u2019t work: " + e.Message; }
             busy = false; list.IsHitTestVisible = true; go.IsEnabled = true; int p = navs.FindIndex(n => n.IsChecked == true);
-            if (p != page || after == null) Show(p); else after(); status.Text = r ?? done;
+            if (p != page || after == null) Show(p); else after(); status.Text = r ?? done; if (restart && r == null) AskRestart(); restart = false;
         }
 
         // A switch works the moment it is flipped, and always shows what is really set.
@@ -315,14 +317,14 @@ namespace Remixer
                 var t = x; var tag = Tag("");
                 if (t.IsSet && !t.Applied) { Row(g, t.Title, t.Desc, Tag("Windows already does this")); continue; }
                 Row(g, t.Title, t.Desc, tag, Switch(t.Title, () => t.Applied, tag, on => on ? "On" : t.Admin ? "Off, needs admin" : "Off",
-                    want => { if (speed && want) Baseline(); return want ? Core.Commit(new List<Tweak> { t }, new List<Tweak>(), none) : Core.Commit(new List<Tweak>(), new List<Tweak> { t }, none); },
+                    want => { if (speed && want) Baseline(); restart = t.Restart; return want ? Core.Commit(new List<Tweak> { t }, new List<Tweak>(), none) : Core.Commit(new List<Tweak>(), new List<Tweak> { t }, none); },
                     want => want ? t.Title + " is on." : t.Title + " is off. Back to how it was."));
             }
             status.Text = "Flip a switch and it happens right away. Flip it back to undo it.";
             commit = () =>
             {
                 var on = all.Where(t => t.Recommended && !t.IsSet).ToList(); if (on.Count == 0) { status.Text = "All of these are already on."; return; }
-                Work(speed ? "Speeding things up\u2026" : "Remixing\u2026", () => { if (speed) Baseline(); return Core.Commit(on, new List<Tweak>(), none); }, speed ? "Done. Restart your laptop to get the full effect." : "Remixed.");
+                Work(speed ? "Speeding things up\u2026" : "Remixing\u2026", () => { if (speed) Baseline(); restart = on.Any(t => t.Restart); return Core.Commit(on, new List<Tweak>(), none); }, speed ? "Done. Restart your laptop to get the full effect." : "Remixed.");
             };
         }
         static void Baseline() { if (Core.Read(Registry.CurrentUser, Core.AppKey, "ProcessesBefore") == null) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.SetValue("ProcessesBefore", Native.ProcessCount()); }
@@ -409,6 +411,7 @@ namespace Remixer
         {
             Head("Task Manager", "Everything that runs now. Close what you don\u2019t need before you play.", true, null); lines.Clear(); status.Text = "Looking at what\u2019s running\u2026";
             parts = Group(); Row(Group(), "Free up memory now", "Apps you\u2019re not using give back what they don\u2019t need. They can be slow for a second when you go back to them.", Act("Free up", "Free up memory", () => { double got = -1; if (!busy) Work("Freeing up memory\u2026", () => { got = Core.FreeUp(); return null; }, null, () => { Tasks(); Dispatcher.BeginInvoke((Action)(() => { if (got >= 0) status.Text = got < 1048576 ? "There was nothing to free up." : Pc.Size(got) + " is free again."; })); }); }));
+            Row(Group(), "Empty Windows\u2019 file cache", "Windows keeps files you used in memory. It fills up again as you use the PC. Needs admin.", Act("Empty", "Empty the file cache", () => { if (!busy) Work("Emptying the cache\u2026", Core.EmptyCache, "The file cache is empty.", Tasks); }));
             Row(Group(), "Biggest first", null, Kit.Choose("Sort by", cpuFirst ? "Processor" : "Memory", new[] { "Memory", "Processor" }, t => { cpuFirst = t == "Processor"; Tasks(); }));
             apps = Group(); rest = Ui.T("", 13, Ui.Dim); rest.Margin = new Thickness(18, 0, 18, 12); list.Children.Add(rest); Row(Group(), "The one from Windows", "With graphs, services and more.", Act("Open", "Open the Windows Task Manager", () => Core.Open("taskmgr.exe"))); Tasks();
         }
@@ -477,7 +480,7 @@ namespace Remixer
                 var ours = Core.Everything.Where(t => t.Applied).ToList();
                 if (ours.Count == 0) { go.Visibility = Visibility.Collapsed; var off = Ui.T("Nothing to undo. Everything is off right now.", 14, Ui.Dim); off.Margin = new Thickness(0, 0, 0, 16); list.Children.Add(off); UninstallRow(); return; }
                 var g = Group(); foreach (var t in ours) Row(g, t.Title, null, Tag("On")); status.Text = "To undo just one, flip its switch off on its own page."; UninstallRow();
-                commit = () => Work("Putting things back\u2026", () => { var r = Core.Commit(none, ours, new List<StartupItem>()); Desk.PutAllBack(); if (!Core.Speed.Any(t => t.Applied)) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.DeleteValue("ProcessesBefore", false); return r; }, "All back to how it was.");
+                commit = () => Work("Putting things back\u2026", () => { restart = ours.Any(t => t.Restart); var r = Core.Commit(none, ours, new List<StartupItem>()); Desk.PutAllBack(); if (!Core.Speed.Any(t => t.Applied)) using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.DeleteValue("ProcessesBefore", false); return r; }, "All back to how it was.");
             }
         }
     }
