@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Fabio's Windows Remixer")]
 [assembly: AssemblyCompany("Fabio")]
 [assembly: AssemblyDescription("Speeds up Windows 11 and gives it a polished glass look")]
-[assembly: AssemblyVersion("1.0.14.0")]
-[assembly: AssemblyFileVersion("1.0.14.0")]
+[assembly: AssemblyVersion("1.0.15.0")]
+[assembly: AssemblyFileVersion("1.0.15.0")]
 
 namespace Remixer
 {
@@ -683,6 +683,7 @@ namespace Remixer
         public static void RoundCorners(IntPtr h) { try { int v = 2; DwmSetWindowAttribute(h, 33, ref v, 4); } catch { } }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHEmptyRecycleBin(IntPtr h, string drive, uint flags);
         public static void Tap(byte key) { keybd_event(key, 0, 0, IntPtr.Zero); keybd_event(key, 0, 2, IntPtr.Zero); } // sound and music keys
+        public static void WinCtrl(char c) { foreach (var k in new byte[] { 0x5B, 0x11, (byte)c }) keybd_event(k, 0, 0, IntPtr.Zero); foreach (var k in new byte[] { (byte)c, 0x11, 0x5B }) keybd_event(k, 0, 2, IntPtr.Zero); }
         public static void WinKey(char c) { keybd_event(0x5B, 0, 0, IntPtr.Zero); if (c != 0) { keybd_event((byte)c, 0, 0, IntPtr.Zero); keybd_event((byte)c, 0, 2, IntPtr.Zero); } keybd_event(0x5B, 0, 2, IntPtr.Zero); }
         public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
         public static string TitleOf(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }

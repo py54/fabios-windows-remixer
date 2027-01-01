@@ -182,7 +182,7 @@ namespace Remixer
         {
             var now = code + string.Join("|", l.Select(n => n.Name + n.On + n.Saved + n.Signal / 34)); if (now == shown) return; shown = now; rows.Children.Clear();
             say.Text = code == -1 ? "This PC has no Wi-Fi." : code == Wifi.Hidden ? "Windows hides Wi-Fi networks from apps while Location is off." : power.Visibility == Visibility.Visible && power.IsChecked != true ? "Wi-Fi is off." : l.Count == 0 ? "No networks found yet." : ""; say.Visibility = say.Text == "" ? Visibility.Collapsed : Visibility.Visible;
-            if (code == Wifi.Hidden) Kit.Row(rows, "Location", "Turn it on to see networks here.", Kit.Small("Open", "Open the Location setting", () => Core.Open("ms-settings:privacy-location")));
+            if (code == Wifi.Hidden) Kit.Row(rows, "Location", "Turn it on to see networks here.", Kit.Small("Turn on", "Turn on Location", () => { More.May("location", true); if (More.Blocked("location")) Core.Open("ms-settings:privacy-location"); }));
             foreach (var x in l) Line(x);
         }
         void Line(Net n)

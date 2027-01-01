@@ -35,6 +35,11 @@ namespace Remixer
         {
             Button b = null; b = Small(now + "  \u25BE", name + ": " + now, () => { var m = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom }; foreach (var x in options) { var o = x; m.Items.Add(Bars.Item(o, () => { b.Content = o + "  \u25BE"; AutomationProperties.SetName(b, name + ": " + o); pick(o); })); } m.IsOpen = true; }); return b;
         }
+        // Windows' own Settings, folded away. For the few things only Windows itself can change, and as a backup.
+        public static void Backup(Panel g, params string[] nameAndUri)
+        {
+            Row(g, "Backup: Windows\u2019 own settings", "For the few things this app can\u2019t do yet.", Small("Show", "Show the backup", () => { g.Children.Clear(); for (int i = 0; i < nameAndUri.Length; i += 2) { var uri = nameAndUri[i + 1]; Row(g, nameAndUri[i], null, Small("Open", "Open " + nameAndUri[i], () => Core.Open(uri))); } }));
+        }
         public static string Picture(Window owner) { var d = new OpenFileDialog { Title = "Choose a wallpaper", Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" }; return d.ShowDialog(owner) == true ? d.FileName : null; }
         public static CheckBox Switch(string name, Func<bool> get, Action<bool> set) { var c = new CheckBox { Style = (Style)Application.Current.FindResource("Toggle"), IsChecked = get(), Margin = new Thickness(12, 0, 0, 0) }; AutomationProperties.SetName(c, name); c.Click += (s, e) => { try { set(c.IsChecked == true); } catch { } c.IsChecked = get(); }; return c; }
         // Asks something in a window of our own. Gives null for no, otherwise "" or the typed text. After `seconds` it counts as no.
@@ -292,7 +297,7 @@ namespace Remixer
     }
 
     // Our own Settings app.
-    public class SettingsWindow : Window
+    public partial class SettingsWindow : Window
     {
         public const string Name2 = "System Settings", Message = "FabiosWindowsRemixerSettings";
         static readonly string[] Keys = { "wifi", "bluetooth", "display", "sound", "notifications", "power", "storage", "look", "apps", "accounts", "time", "mouse", "ease", "privacy", "update", "more", "about" };
@@ -329,8 +334,7 @@ namespace Remixer
         void Head(string s) { var t = Ui.T(s, 14, Ui.Dim, FontWeights.SemiBold); t.Margin = new Thickness(18, 2, 0, 7); list.Children.Add(t); }
         StackPanel Group() { return Kit.Group(list); }
         void Slide(Panel g, string name, Func<double> get, Action<double> set) { var x = Hardware.Slider(name, get, set, 320); x.Margin = new Thickness(18, 10, 18, 10); g.Children.Add(x); }
-        // The few things only Windows itself can change.
-        void Rest(params string[] nameAndUri) { Links("Only in Windows itself", nameAndUri); }
+        void Rest(params string[] nameAndUri) { Kit.Backup(Group(), nameAndUri); }
         void Links(string head, params string[] nameAndUri) { Head(head); var g = Group(); for (int i = 0; i < nameAndUri.Length; i += 2) { var uri = nameAndUri[i + 1]; Kit.Row(g, nameAndUri[i], null, Kit.Small("Open", "Open " + nameAndUri[i], () => Core.Open(uri))); } }
         // Reads something slow in the background and shows it if the page is still open.
         void Later<T>(Func<T> read, Action<T> show) { int p = page; Task.Run(read).ContinueWith(t => Dispatcher.BeginInvoke((Action)(() => { if (p != page) return; if (t.IsFaulted) status.Text = "Windows didn\u2019t answer. Open this page again to retry."; else show(t.Result); }))); }
@@ -341,7 +345,7 @@ namespace Remixer
             if (stopLooking != null) { stopLooking(); stopLooking = null; } page = p; title.Text = Titles[p]; status.Text = ""; list.Children.Clear();
             switch (Keys[p])
             {
-                case "wifi": Group().Children.Add(new WifiView(true)); Rest("Ethernet", "ms-settings:network-ethernet", "VPN", "ms-settings:network-vpn", "Mobile hotspot", "ms-settings:network-mobilehotspot", "Aeroplane mode", "ms-settings:network-airplanemode", "Proxy", "ms-settings:network-proxy"); break;
+                case "wifi": Group().Children.Add(new WifiView(true)); NetMore(); break;
                 case "bluetooth": BluetoothPage(); break;
                 case "display": DisplayPage(); break;
                 case "sound": SoundPage(); break;
@@ -349,16 +353,13 @@ namespace Remixer
                 case "power": PowerPage(); break;
                 case "storage": StoragePage(); break;
                 case "apps": AppsPage(); break;
-                case "accounts": { var g = Group(); Kit.Row(g, Environment.UserName, "Signed in on " + Environment.MachineName); Rest("Your picture and details", "ms-settings:yourinfo", "Password, PIN and fingerprint", "ms-settings:signinoptions", "Email and accounts", "ms-settings:emailandaccounts", "Family and other people", "ms-settings:otherusers", "Backup", "ms-settings:backup"); break; }
+                case "accounts": AccountsPage(); break;
                 case "time": TimePage(); break;
                 case "mouse": MousePage(); break;
-                case "ease": Rest("Text size", "ms-settings:easeofaccess-display", "Visual effects", "ms-settings:easeofaccess-visualeffects", "Magnifier", "ms-settings:easeofaccess-magnifier", "Colour filters", "ms-settings:easeofaccess-colorfilter", "Contrast themes", "ms-settings:easeofaccess-highcontrast", "Narrator", "ms-settings:easeofaccess-narrator", "Mono sound", "ms-settings:easeofaccess-audio", "Captions", "ms-settings:easeofaccess-closedcaptioning", "Sticky keys and on-screen keyboard", "ms-settings:easeofaccess-keyboard", "Move the mouse with the keyboard", "ms-settings:easeofaccess-mouse"); break;
-                case "more":
-                    Links("Gaming", "Game Bar", "ms-settings:gaming-gamebar", "Captures", "ms-settings:gaming-gamedvr", "Game Mode", "ms-settings:gaming-gamemode");
-                    Links("System", "Snapping windows and multitasking", "ms-settings:multitasking", "Clipboard", "ms-settings:clipboard", "Windows taskbar", "ms-settings:taskbar", "Windows Start menu", "ms-settings:personalization-start", "Project to this PC", "ms-settings:project", "Remote Desktop", "ms-settings:remotedesktop", "For developers", "ms-settings:developers");
-                    Links("The old Control Panel", "Control Panel", "control.exe", "Mouse", "main.cpl", "Sound", "mmsys.cpl", "Network adapters", "ncpa.cpl", "Power plans", "powercfg.cpl", "Programs and features", "appwiz.cpl", "Region", "intl.cpl", "System properties", "sysdm.cpl", "Device Manager", "devmgmt.msc", "Disk Management", "diskmgmt.msc", "Services", "services.msc", "Event Viewer", "eventvwr.msc", "Registry Editor", "regedit.exe", "Terminal", "wt.exe"); break;
-                case "privacy": Rest("Windows Security", "windowsdefender:", "Camera", "ms-settings:privacy-webcam", "Microphone", "ms-settings:privacy-microphone", "Location", "ms-settings:privacy-location", "General privacy", "ms-settings:privacy-general", "Diagnostics", "ms-settings:privacy-feedback", "Find my device", "ms-settings:findmydevice", "Device encryption", "ms-settings:deviceencryption"); break;
-                case "update": { var g = Group(); Kit.Row(g, Pc.Edition(), "Your version of Windows"); Rest("Check for updates", "ms-settings:windowsupdate", "Update history", "ms-settings:windowsupdate-history", "Recovery", "ms-settings:recovery", "Activation", "ms-settings:activation"); break; }
+                case "ease": EasePage(); break;
+                case "more": MorePage(); break;
+                case "privacy": PrivacyPage(); break;
+                case "update": UpdatePage(); break;
                 default: AboutPage(); break;
             }
         }
@@ -384,7 +385,7 @@ namespace Remixer
             };
             add = d => { Button b = null; b = Kit.Small("Add", "Add " + d.Name, async () => { b.IsEnabled = false; b.Content = "Adding\u2026"; string r; try { r = await Blue.Pair(d, ask); } catch (Exception e) { r = "Couldn\u2019t add " + d.Name + ": " + e.Message; } status.Text = r ?? d.Name + " is added."; if (p != page) return; if (r == null) { if (stopLooking != null) { stopLooking(); stopLooking = null; } load(); } else { b.IsEnabled = true; b.Content = "Add"; } }); Kit.Row(near, d.Name, null, b); };
             power.Click += async (s, e) => { bool want = power.IsChecked == true; power.IsEnabled = false; status.Text = want ? "Turning Bluetooth on\u2026" : "Turning Bluetooth off\u2026"; bool ok = await Radios.Set(false, want); await Task.Delay(700); if (p != page) return; status.Text = ok ? "" : "Windows didn\u2019t let the app switch Bluetooth."; load(); };
-            load(); Rest("Printers and scanners", "ms-settings:printers", "Cameras", "ms-settings:camera", "Phone Link", "ms-settings:mobile-devices", "AutoPlay", "ms-settings:autoplay", "USB", "ms-settings:usb");
+            load(); PrinterRows();
         }
         void DisplayPage()
         {
@@ -392,7 +393,8 @@ namespace Remixer
             var sizes = all.GroupBy(m => name(m[0], m[1])).OrderByDescending(x => x.First()[0] * x.First()[1]).ToList(); var rates = all.Where(m => m[0] == now[0] && m[1] == now[1]).Select(m => m[2]).Distinct().OrderByDescending(x => x).ToList();
             var g = Group(); Kit.Row(g, "Resolution", "The biggest one is usually the sharpest.", Kit.Choose("Resolution", name(now[0], now[1]), sizes.Select(x => x.Key), t => { var m = sizes.First(x => x.Key == t).OrderByDescending(x => x[2]).First(); Try(m[0], m[1], m[2]); }));
             Kit.Row(g, "Refresh rate", "Higher looks smoother and uses more battery.", Kit.Choose("Refresh rate", now[2] + " Hz", rates.Select(r => r + " Hz"), t => Try(now[0], now[1], int.Parse(t.Split(' ')[0]))));
-            Kit.Row(g, "Text and app size", Math.Round(Ui.Scale * 100) + "% now", Kit.Small("Open in Windows", "Open text and app size", () => Core.Open("ms-settings:display"))); Slide(g, "Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v); Rest("Night light", "ms-settings:nightlight", "Second screen", "ms-settings:display", "Graphics for each app", "ms-settings:display-advancedgraphics");
+            Slide(g, "Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v); if (More.HasNight) Flip(g, "Night light", "Warmer colours for the evening.", () => More.NightLight, v => More.NightLight = v); Kit.Row(g, "Second screen", "For a TV or monitor you plugged in.", Kit.Choose("Second screen", "Choose", More.Ways, t => { if (!More.Screens(t)) status.Text = "Windows couldn\u2019t do that. Is a second screen plugged in?"; }));
+            Rest("Text and app size (" + Math.Round(Ui.Scale * 100) + "% now)", "ms-settings:display", "Night light times", "ms-settings:nightlight", "Graphics for each app", "ms-settings:display-advancedgraphics");
         }
         // If the picture goes black you can't press anything, so the old one comes back by itself.
         void Try(int w, int h, int hz)
@@ -409,7 +411,7 @@ namespace Remixer
                 d.Children.Clear(); Action<string, string, Dictionary<string, string>, string> row = (t, none, l, now) => { if (l.Count == 0) Kit.Row(d, t, none); else Kit.Row(d, t, null, Kit.Choose(t, now ?? "Choose", l.Keys, n => { try { Sound.Use(l[n]); status.Text = "Now using " + n.Trim() + "."; } catch { status.Text = "Windows didn\u2019t switch to " + n.Trim() + "."; } Show(page); })); };
                 row("Play sound through", "No speakers found.", r.o, r.a); row("Listen with", "No microphone found.", r.i, r.b);
             });
-            Rest("Volume for each app", "ms-settings:apps-volume", "All sound devices", "ms-settings:sound-devices");
+            MixerRows();
         }
 
         const string Push = "Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
@@ -424,7 +426,7 @@ namespace Remixer
             var b = System.Windows.Forms.SystemInformation.PowerStatus; var g = Group(); if (b.BatteryLifePercent <= 1) Kit.Row(g, "Battery", Math.Round(b.BatteryLifePercent * 100) + "%" + (b.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online ? ", plugged in" : b.BatteryLifeRemaining > 0 ? ", about " + b.BatteryLifeRemaining / 3600 + " h " + b.BatteryLifeRemaining / 60 % 60 + " min left" : "")); else Kit.Row(g, "Battery", "This PC has none.");
             Head("When you\u2019re away"); g = Group(); var steps = new[] { 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 120, 180, 300, 0 };
             foreach (var sleep in new[] { false, true }) foreach (var ac in new[] { false, true }) { bool s = sleep, a = ac; int v = Pc.Idle(s, a); if (v < 0) continue; Kit.Row(g, s ? "Sleep after" : "Turn the screen off after", a ? "Plugged in" : "On battery", Kit.Choose((s ? "Sleep" : "Screen off") + (a ? ", plugged in" : ", on battery"), Minutes(v), steps.Select(Minutes), t => { var m = steps.First(x => Minutes(x) == t); Task.Run(() => Pc.SetIdle(s, a, m)); status.Text = "Saved."; })); }
-            Rest("Power mode and battery saver", "ms-settings:powersleep", "Battery use for each app", "ms-settings:batterysaver-usagedetails");
+            if (More.Mode != null) { Head("Speed or battery"); Kit.Row(Group(), "Power mode", null, Kit.Choose("Power mode", More.Mode, More.Modes, t => More.Mode = t)); } Rest("Battery saver", "ms-settings:powersleep", "Battery use for each app", "ms-settings:batterysaver-usagedetails");
         }
 
         void StoragePage()
@@ -478,7 +480,7 @@ namespace Remixer
         {
             var g = Group(); var zones = TimeZoneInfo.GetSystemTimeZones(); TimeZoneInfo.ClearCachedData(); var now = TimeZoneInfo.Local; Kit.Row(g, DateTime.Now.ToString("dddd d MMMM, ") + DateTime.Now.ToString(Bars.TimeFormat), null);
             Kit.Row(g, "Time zone", now.DisplayName, Kit.Choose("Time zone", "Change", zones.Select(z => z.DisplayName), t => { var z = zones.First(x => x.DisplayName == t); Task.Run(() => Core.Run("tzutil.exe", "/s \"" + z.Id + "\"")).ContinueWith(_ => Dispatcher.BeginInvoke((Action)(() => { if (Keys[page] == "time") Show(page); status.Text = "Time zone saved."; }))); }));
-            Kit.Row(g, "Clock in the top bar", null, Kit.Choose("Clock", Opt.Get("clock"), new[] { "12 hour", "24 hour" }, t => { Opt.Set("clock", t); Core.ReloadBars(); })); Rest("Set the time automatically", "ms-settings:dateandtime", "Language and region", "ms-settings:regionlanguage", "Typing", "ms-settings:typing", "Speech", "ms-settings:speech");
+            Kit.Row(g, "Clock in the top bar", null, Kit.Choose("Clock", Opt.Get("clock"), new[] { "12 hour", "24 hour" }, t => { Opt.Set("clock", t); Core.ReloadBars(); })); Head("Typing"); g = Group(); const string tip = "Software\\Microsoft\\TabletTip\\1.7"; Flip(g, "Correct words as you type", "In apps from the Store.", tip, "EnableAutocorrection", true); Flip(g, "Underline wrong words", null, tip, "EnableSpellchecking", true); Flip(g, "Suggest words on the keyboard", null, "Software\\Microsoft\\Input\\Settings", "EnableHwkbTextPrediction", false); Rest("Set the time automatically", "ms-settings:dateandtime", "Language and region", "ms-settings:regionlanguage", "Speech", "ms-settings:speech");
         }
 
         void MousePage()
@@ -487,9 +489,9 @@ namespace Remixer
             Kit.Row(g, "Swap left and right buttons", "For left-handed use.", Kit.Switch("Swap mouse buttons", () => Pc.LeftHanded, v => Pc.LeftHanded = v)); Kit.Row(g, "Lines for each scroll step", null, Kit.Choose("Lines", Pc.WheelLines < 0 ? "A page" : Pc.WheelLines + "", new[] { "1", "2", "3", "5", "7", "10" }, t => Pc.WheelLines = int.Parse(t)));
             Kit.Row(g, "Double-click speed", "How fast the second click has to follow.", Kit.Choose("Double-click speed", Pc.Nearest(Pc.DoubleClicks, Pc.DoubleClick), Pc.DoubleClicks.Keys, t => Pc.DoubleClick = Pc.DoubleClicks[t])); Kit.Row(g, "Jump to the main button", "The pointer goes to the button you most likely want in a question.", Kit.Switch("Jump to the main button", () => Pc.Snap, v => Pc.Snap = v));
             Head("Cursor"); g = Group(); var looks = Pc.Pointers(); Kit.Row(g, "Style", null, Kit.Choose("Cursor style", Pc.PointerNow(looks), looks.Keys, t => Pc.SetPointer(t, looks[t]))); Kit.Row(g, "Size", null, Kit.Choose("Cursor size", Pc.Nearest(Pc.PointerSizes, Pc.PointerSize), Pc.PointerSizes.Keys, t => Pc.PointerSize = Pc.PointerSizes[t]));
-            Kit.Row(g, "Any colour", "Pick it in Windows. After that it is in the list above as \u201cYour colour\u201d.", Kit.Small("Open in Windows", "Open cursor colour", () => Core.Open("ms-settings:easeofaccess-mousepointer"))); Kit.Row(g, "Shadow", null, Kit.Switch("Cursor shadow", () => Pc.Shadow, v => Pc.Shadow = v)); Kit.Row(g, "Trail behind the cursor", null, Kit.Switch("Cursor trail", () => Pc.Trail, v => Pc.Trail = v));
+            Kit.Row(g, "Shadow", null, Kit.Switch("Cursor shadow", () => Pc.Shadow, v => Pc.Shadow = v)); Kit.Row(g, "Trail behind the cursor", null, Kit.Switch("Cursor trail", () => Pc.Trail, v => Pc.Trail = v));
             Kit.Row(g, "Hide while you type", null, Kit.Switch("Hide while you type", () => Pc.Vanish, v => Pc.Vanish = v)); Kit.Row(g, "Show where it is with Ctrl", "Press Ctrl and circles point at the cursor.", Kit.Switch("Find the cursor with Ctrl", () => Pc.Sonar, v => Pc.Sonar = v));
-            Head("Keyboard"); g = Group(); Slide(g, "Key repeat", () => Pc.KeyRepeat, v => Pc.KeyRepeat = v); var d = new[] { "Short", "Medium", "Long", "Longest" }; Kit.Row(g, "Wait before a key repeats", null, Kit.Choose("Key delay", d[Math.Max(0, Math.Min(3, Pc.KeyDelay))], d, t => Pc.KeyDelay = Array.IndexOf(d, t))); Rest("Touchpad", "ms-settings:devices-touchpad", "Text cursor", "ms-settings:easeofaccess-cursor", "The old mouse window", "main.cpl");
+            Head("Keyboard"); g = Group(); Slide(g, "Key repeat", () => Pc.KeyRepeat, v => Pc.KeyRepeat = v); var d = new[] { "Short", "Medium", "Long", "Longest" }; Kit.Row(g, "Wait before a key repeats", null, Kit.Choose("Key delay", d[Math.Max(0, Math.Min(3, Pc.KeyDelay))], d, t => Pc.KeyDelay = Array.IndexOf(d, t))); Rest("Touchpad", "ms-settings:devices-touchpad", "Any cursor colour", "ms-settings:easeofaccess-mousepointer");
         }
 
         void AboutPage()

@@ -287,7 +287,7 @@ namespace Remixer
             {
                 var l = await System.Threading.Tasks.Task.Run(() => Tray.Shown()); Action<string> open = async n => { if (!await System.Threading.Tasks.Task.Run(() => Tray.Open(n)) && n == null) Bars.SetTaskbar(true); };
                 if (l.Count == 0) { open(null); return; } var m = new ContextMenu(); foreach (var x in l) { var n = x; var t = n.Split('\n')[0].Trim(); m.Items.Add(Bars.Item(t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t, () => open(n))); } m.Items.Add(new Separator()); m.Items.Add(Bars.Item("All hidden icons", () => open(null))); Popup(m, tray);
-            }; d.Children.Add(tray);
+            }; if (Opt.Is("tray", "Show")) d.Children.Add(tray);
             var sb = B(Glyph.Of("search", 15), Dock.Right, "Search"); sb.Click += (s, e) => { if (Opt.Is("start", "Custom")) Bars.OpenStart(); else Native.WinKey('S'); }; d.Children.Add(sb);
             update = B(new TextBlock { Text = "Update", FontWeight = FontWeights.SemiBold, Foreground = Ui.Accent }, Dock.Right, "Update ready"); update.Click += (s, e) => Bars.AskUpdate(); Offer(false); d.Children.Add(update);
             d.Children.Add(app);

@@ -26,7 +26,7 @@ namespace Remixer
     public static class Opt
     {
         const string Key = Core.AppKey + "\\Style";
-        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "menu", "Custom" }, { "autostart", "On" }, { "boot", "Show" }, { "appsort", "Biggest first" }, { "cells", "Medium" } };
+        public static readonly Dictionary<string, string> Default = new Dictionary<string, string> { { "colour", "Blue" }, { "theme", "Match Windows" }, { "dock", "Medium" }, { "grow", "A bit" }, { "tuck", "When covered" }, { "bar", "Show" }, { "start", "Custom" }, { "files", "Custom" }, { "clock", "12 hour" }, { "plate", "Frosted" }, { "logo", "Windows" }, { "batt", "Show" }, { "settings", "Custom" }, { "tasks", "Custom" }, { "menu", "Custom" }, { "autostart", "On" }, { "boot", "Show" }, { "appsort", "Biggest first" }, { "cells", "Medium" }, { "keys", "Custom" }, { "tray", "Show" } };
         // Kept in memory: the keyboard hook and the Dock ask many times a second.
         static readonly ConcurrentDictionary<string, string> known = new ConcurrentDictionary<string, string>();
         public static string Get(string n) { return known.GetOrAdd(n, k => Core.Read(Registry.CurrentUser, Key, k) as string ?? Default[k]); }
@@ -62,7 +62,7 @@ namespace Remixer
             new Link("Wallpaper and themes","look","background colours lock screen"), new Link("Installed apps","apps","uninstall remove"), new Link("Default apps","apps","browser"),
             new Link("Storage","storage","disk space clean"), new Link("Touchpad","mouse","gestures scroll"), new Link("Mouse","mouse","pointer speed double click"), new Link("Cursor","mouse","mouse pointer size colour style trails"), new Link("Clean up storage","storage","storage cleaner temporary files cache junk"), new Link("Accessibility","ease","magnifier narrator contrast captions ease of access"), new Link("Gaming","more","game bar captures"), new Link("Control Panel","more","old settings device manager multitasking clipboard remote desktop"), new Link("Language and keyboard","time","typing"),
             new Link("Date and time","time","clock time zone"), new Link("Your account","accounts","profile picture"), new Link("Sign-in options","accounts","password pin fingerprint"), new Link("Privacy and security","privacy","permissions camera"),
-            new Link("Windows Update","update","updates"), new Link("About this PC","about","specs name version") };
+            new Link("Windows Update","update","updates"), new Link("Accessibility","ease","sticky keys filter magnifier narrator colour blind mono animations"), new Link("Printers","bluetooth","print scanner"), new Link("Clipboard and gaming","more","snap game mode record clipboard history"), new Link("Proxy and hotspot","wifi","aeroplane airplane"), new Link("About this PC","about","specs name version") };
     }
 
     // The small icons of Discord, Steam and the like live on the Windows taskbar. It is shown for a moment, still fully see-through, because Windows empties it while it is hidden or slid away.
@@ -277,8 +277,8 @@ namespace Remixer
             Big(u, "moon", "Dark mode", null, () => Hardware.DarkMode, () => Hardware.DarkMode = !Hardware.DarkMode); var best = Core.Speed[0];
             Big(u, "bolt", "Full speed", null, () => best.Applied, () => { if (best.Applied) best.Revert(); else best.Apply(); });
             Big(u, "crop", "Screenshot", "Pick an area", null, () => { Shut(); Core.Open("ms-screenclip:"); }); Big(u, "lock", "Lock", "Sign-in screen", null, () => { Shut(); Native.LockWorkStation(); });
-            Big(u, "pc", "Project", "Second screen", null, () => { Shut(); Core.Open("DisplaySwitch.exe"); }); Big(u, "video", "Cast", "To a TV", null, () => { Shut(); Core.Open("ms-settings-connectabledevices:devicediscovery"); });
-            Big(u, "sun", "Night light", "In Windows", null, () => { Shut(); Core.Open("ms-settings:nightlight"); }); Big(u, "cloud", "Hotspot", "In Windows", null, () => { Shut(); Core.Open("ms-settings:network-mobilehotspot"); });
+            Big(u, "pc", "Project", "Second screen", null, () => { Shut(); Core.Open("DisplaySwitch.exe"); }); Big(u, "video", "Cast", "To a TV", null, () => { Shut(); Native.WinKey('K'); });
+            if (More.HasNight) Big(u, "sun", "Night light", null, () => More.NightLight, () => More.NightLight = !More.NightLight); Big(u, "cloud", "Hotspot", "Share internet", null, () => { Shut(); SettingsWindow.Go("wifi"); });
             var play = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 4) }; play.Children.Add(Pill("Back", () => Native.Tap(0xB1))); play.Children.Add(Pill("Play", () => Native.Tap(0xB3))); play.Children.Add(Pill("Next", () => Native.Tap(0xB0))); play.Children.Add(Pill("Mute", () => Native.Tap(0xAD))); s.Children.Add(play);
             s.Children.Add(Hardware.Slider("Volume", () => Hardware.Volume, v => Hardware.Volume = v, 150)); s.Children.Add(Hardware.Slider("Brightness", () => Hardware.Brightness, v => Hardware.Brightness = v, 150));
             var f = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) }; f.Children.Add(Pill("All settings", () => { Shut(); SettingsWindow.Go("wifi"); })); f.Children.Add(Pill("Change the style", () => { Shut(); Core.Open(Core.Exe, "--page=4"); })); s.Children.Add(f);
@@ -330,7 +330,7 @@ namespace Remixer
         void Notes(List<Toasts.Note> l)
         {
             notes.Children.Clear(); clear.Visibility = l != null && l.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (l == null) { notes.Children.Add(Ui.T("Windows doesn\u2019t let the app read them. Allow it under Notification access.", 13, Ui.Dim)); var b = Pill("Open Notification access", () => { Shut(); Core.Open("ms-settings:privacy-notifications"); }); b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 8, 0, 0); notes.Children.Add(b); return; }
+            if (l == null) { notes.Children.Add(Ui.T("Windows doesn\u2019t let the app read them. Allow it and open this again.", 13, Ui.Dim)); var b = Pill("Allow", () => { Shut(); More.May("userNotificationListener", true); }); b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 8, 0, 0); notes.Children.Add(b); return; }
             if (l.Count == 0) { notes.Children.Add(Ui.T("Nothing new.", 13, Ui.Dim)); return; }
             foreach (var x in l)
             {
@@ -386,7 +386,7 @@ namespace Remixer
             {
                 bool lone = !other; other = true; Action a = null;
                 if (vk == eaten) return (IntPtr)1;
-                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if ((vk == 'S' || vk == 'Q') && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; else if (vk == 'N') a = Bars.OpenCalendar; else if (vk >= '1' && vk <= '9') a = () => Bars.Nth(vk - '0'); else if (vk == 'I' && Opt.Is("settings", "Custom")) a = () => SettingsWindow.Go("wifi"); }
+                if (lone && !Native.ModifierDown()) { if (vk == 'E' && Opt.Is("files", "Custom")) a = Bars.OpenFiles; else if ((vk == 'S' || vk == 'Q') && Opt.Is("start", "Custom")) a = Bars.OpenStart; else if (vk == 'A') a = Bars.OpenQuick; else if (vk == 'N' && Opt.Is("keys", "Custom")) a = Bars.OpenCalendar; else if (vk >= '1' && vk <= '9' && Opt.Is("keys", "Custom")) a = () => Bars.Nth(vk - '0'); else if (vk == 'I' && Opt.Is("settings", "Custom")) a = () => SettingsWindow.Go("wifi"); }
                 if (a != null) { mask = true; eaten = vk; ui.BeginInvoke(a); return (IntPtr)1; }
             }
             else if (down && vk == 0x1B && Native.CtrlShift() && Opt.Is("tasks", "Custom")) { if (vk != eaten) { eaten = vk; ui.BeginInvoke((Action)Bars.OpenTasks); } return (IntPtr)1; }
