@@ -54,7 +54,7 @@ namespace Remixer
             try { var t = new THROTTLE { Version = 1 }; if (on && (!GetProcessInformation(h, 4, ref t, 12) || t.Control != 0)) return false; t.Control = t.State = on ? 1u : 0u; return SetProcessInformation(h, 4, ref t, 12); } finally { Native.CloseHandle(h); }
         }
         static readonly HashSet<int> calm = new HashSet<int>(), left = new HashSet<int>(); static bool on; static int turn; static readonly object one = new object();
-        const string Best = "Best performance", Kept = "PowerModeBeforeGame";
+        const string Best = "Best performance", Kept = "PowerModeBeforeGame", KeptSaver = "EnergySaverBeforeGame";
 
         // The Dock calls this every 10 seconds, on a background thread.
         public static void Look(bool full)
@@ -66,7 +66,7 @@ namespace Remixer
                 if (!boost || front == null || browsers.Contains(front, StringComparer.OrdinalIgnoreCase) || !full && !IsGame(games, front)) { if (on) End(); if (small && ++turn % 3 == 0) Shrink(all, front, games); return; }
                 if (!on)
                 {
-                    on = true; var mode = More.Mode; if (mode != null && mode != Best) { using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.SetValue(Kept, mode); More.Mode = Best; }
+                    on = true; var mode = More.Mode; if (mode != null && mode != Best) { using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) { k.SetValue(Kept, More.Chosen); if (More.Saving) k.SetValue(KeptSaver, 1); } More.Mode = Best; }
                 }
                 Shrink(all, front, games); int mine = Mine; var loud = new HashSet<string>(More.Players().Where(p => p.File != null).Select(p => p.File), StringComparer.OrdinalIgnoreCase); var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 foreach (var p in all)
@@ -84,7 +84,7 @@ namespace Remixer
         // Also runs after a crash of the Dock, so the power mode never stays changed.
         public static void PowerBack()
         {
-            var was = Core.Read(Registry.CurrentUser, Core.AppKey, Kept) as string; if (was == null) return; if (More.Mode == Best) More.Mode = was; using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) k.DeleteValue(Kept, false);
+            var was = Core.Read(Registry.CurrentUser, Core.AppKey, Kept) as string; if (was == null) return; if (More.Mode == Best) More.Mode = was; using (var k = Registry.CurrentUser.CreateSubKey(Core.AppKey)) { k.DeleteValue(Kept, false); if (k.GetValue(KeptSaver) != null) { More.Saving = true; k.DeleteValue(KeptSaver, false); } }
         }
     }
 }

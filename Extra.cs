@@ -60,7 +60,17 @@ namespace Remixer
         // ---- Power mode
         [DllImport("powrprof.dll")] static extern int PowerGetEffectiveOverlayScheme(out Guid g); [DllImport("powrprof.dll")] static extern int PowerSetActiveOverlayScheme(Guid g);
         static readonly Dictionary<string, Guid> modes = new Dictionary<string, Guid> { { "Long battery life", new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a") }, { "Balanced", Guid.Empty }, { "Best performance", new Guid("ded574b5-45a0-4f42-8737-46345c09c238") } };
-        // Windows' Energy saver, which can also be on while plugged in. It overrules the power mode you chose: measured on a T490, the processor then stays near 1 GHz. Windows has no way for an app to switch it off.
+        // Windows' Energy saver, which can also be on while plugged in. It overrules the power mode you chose: measured on a T490, the processor then stays near 1 GHz.
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string f); [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr m, string n);
+        delegate int GetSetting([MarshalAs(UnmanagedType.HString)] string id, [MarshalAs(UnmanagedType.Interface)] out ISetting s, IntPtr z);
+        [ComImport, Guid("40C037CC-D8BF-489E-8697-D66BAA3221BF"), InterfaceType(ComInterfaceType.InterfaceIsIInspectable)]
+        interface ISetting { void A(); void B(); void C(); void D(); void E(); void F(); void G(); void H(); [PreserveSig] int SetValue([MarshalAs(UnmanagedType.HString)] string n, [MarshalAs(UnmanagedType.IInspectable)] object v); }
+        // You chose Best performance, so Energy saver goes off while the PC is plugged in. The Dock looks every ten seconds.
+        public static void HoldSpeed()
+        {
+            if (Native.GetPowerMode() != Native.BestPerformance || System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline || !Saving) return;
+            Saving = false; using (var k = Registry.CurrentUser.OpenSubKey(Core.AppKey + "\\Backup\\power", true)) if (k != null) k.SetValue("saver", 1); // Undo turns it on again
+        }
         delegate uint PowerNote(IntPtr context, uint type, IntPtr setting); [StructLayout(LayoutKind.Sequential)] struct NOTE { public PowerNote Call; public IntPtr Context; }
         [DllImport("powrprof.dll")] static extern uint PowerSettingRegisterNotification(ref Guid g, uint flags, ref NOTE n, out IntPtr h); [DllImport("powrprof.dll")] static extern uint PowerSettingUnregisterNotification(IntPtr h);
         public static bool Saving
@@ -70,10 +80,28 @@ namespace Remixer
                 int now = -1; var id = new Guid("550E8400-E29B-41D4-A716-446655440000"); var n = new NOTE { Call = (c, t, s) => { Interlocked.Exchange(ref now, Marshal.ReadInt32(s, 20)); return 0; } }; IntPtr h; // it answers with the state of now right away
                 try { if (PowerSettingRegisterNotification(ref id, 2, ref n, out h) != 0) return false; for (int i = 0; i < 20 && now < 0; i++) Thread.Sleep(5); PowerSettingUnregisterNotification(h); GC.KeepAlive(n.Call); } catch (EntryPointNotFoundException) { } return now > 0;
             }
+            // Windows gives apps no way for this, so it goes through the same part as the switch in Windows' own Settings. If that is ever gone, nothing happens and the page can still be opened.
+            set
+            {
+                var t = new Thread(() =>
+                {
+                    try
+                    {
+                        var dll = LoadLibrary(Environment.SystemDirectory + "\\SettingsHandlers_OneCore_BatterySaver.dll"); var p = dll == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(dll, "GetSetting"); ISetting s;
+                        if (p == IntPtr.Zero || ((GetSetting)Marshal.GetDelegateForFunctionPointer(p, typeof(GetSetting)))("SystemSettings_PowerAndBattery_EnergySaverAlwaysOn", out s, IntPtr.Zero) != 0 || s == null) return;
+                        s.SetValue("Value", value); for (int i = 0; i < 20 && Saving != value; i++) Thread.Sleep(100); GC.KeepAlive(s);
+                    }
+                    catch (Exception) { }
+                }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(5000);
+            }
         }
-        public static void SavingRow(Panel g) { Kit.Row(g, "Energy saver holds your processor back", "Windows follows it instead of your power mode. Set Energy saver to Off on the page that opens.", Kit.Small("Open", "Open the Energy saver setting", () => Core.Open("ms-settings:batterysaver"))); }
+        public static void SavingRow(Panel g)
+        {
+            Button b = null; b = Kit.Small("Turn off", "Turn Energy saver off", async () => { b.IsEnabled = false; if (await Task.Run(() => { Saving = false; return Saving; })) { b.IsEnabled = true; Core.Open("ms-settings:batterysaver"); } else b.Content = "It\u2019s off"; });
+            Kit.Row(g, "Energy saver holds your processor back", "Windows follows it instead of your power mode.", b); }
         public static IEnumerable<string> Modes { get { return modes.Keys; } }
-        public static string Mode { get { try { Guid g; if (PowerGetEffectiveOverlayScheme(out g) == 0) return modes.Where(m => m.Value == g).Select(m => m.Key).FirstOrDefault() ?? "Balanced"; } catch { } return null; } set { PowerSetActiveOverlayScheme(modes[value]); } }
+        public static string Mode { get { try { Guid g; if (PowerGetEffectiveOverlayScheme(out g) == 0) return modes.Where(m => m.Value == g).Select(m => m.Key).FirstOrDefault() ?? "Balanced"; } catch { } return null; } set { PowerSetActiveOverlayScheme(modes[value]); if (value == "Best performance") Task.Run((Action)HoldSpeed); } }
+        public static string Chosen { get { var g = Native.GetPowerMode(); return modes.Where(m => m.Value == g).Select(m => m.Key).FirstOrDefault() ?? "Balanced"; } } // Mode is what Windows really does
 
         // ---- What apps may use
         const string Consent = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\";

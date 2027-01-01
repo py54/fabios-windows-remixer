@@ -128,10 +128,10 @@ namespace Remixer
         public static readonly List<Tweak> Speed = new List<Tweak> {
             new Tweak { Id="boost", Title="Game boost", Desc="While a game is in front, other apps give their memory back and step aside, and the processor runs at full speed. All of it ends with the game. Music and voice chat keep working. Needs the Dock.", Recommended=true, Ops=new[] {
                 new RegOp(AppKey+"\\Style","boost","On") }, On=b => ReloadBars(), Off=b => ReloadBars() },
-            new Tweak { Id="power", Title="Best performance power mode", Desc="Lets the processor run at full speed. Runs warmer and uses more battery.", Recommended=true,
+            new Tweak { Id="power", Title="Best performance power mode", Desc="Lets the processor run at full speed, and keeps Windows\u2019 Energy saver off while plugged in. Runs warmer and uses more battery.", Recommended=true,
                 Check=() => Native.GetPowerMode() == Native.BestPerformance,
-                On=b => { if (b.GetValue("mode") == null) b.SetValue("mode", Native.GetPowerMode().ToString()); Native.PowerSetActiveOverlayScheme(Native.BestPerformance); },
-                Off=b => { Guid g; if (Guid.TryParse(b.GetValue("mode") as string, out g)) try { Native.PowerSetActiveOverlayScheme(g); } catch { } } },
+                On=b => { if (b.GetValue("mode") == null) b.SetValue("mode", Native.GetPowerMode().ToString()); Native.PowerSetActiveOverlayScheme(Native.BestPerformance); More.HoldSpeed(); },
+                Off=b => { Guid g; if (Guid.TryParse(b.GetValue("mode") as string, out g)) try { Native.PowerSetActiveOverlayScheme(g); } catch { } if (b.GetValue("saver") != null) More.Saving = true; } },
             new Tweak { Id="dvr", Title="Stop background game recording", Desc="Xbox Game Bar stops capturing clips while you play.", Recommended=true, Ops=new[] {
                 new RegOp("System\\GameConfigStore","GameDVR_Enabled",0), new RegOp(CV+"GameDVR","AppCaptureEnabled",0) } },
             new Tweak { Id="gamemode", Title="Windows Game Mode", Desc="Gives games priority over background work.", Recommended=true, Ops=new[] {

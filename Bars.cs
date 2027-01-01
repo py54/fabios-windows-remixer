@@ -69,7 +69,7 @@ namespace Remixer
             SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)Fit);
             // The Dock looks for updates and asks, but never in the middle of a game or while the main window is open.
             var upd = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) }; upd.Tick += (s, e) => { bool free = !full && Native.FindWindow(null, Core.AppName) == IntPtr.Zero; upd.Interval = free ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10); if (free && !updated) ThreadPool.QueueUserWorkItem(_ => LookForUpdate(upd)); }; upd.Start();
-            var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) }; idle.Tick += (s, e) => { bool f = full; ThreadPool.QueueUserWorkItem(_ => { try { Boost.Look(f); } catch { } }); }; idle.Start(); try { Boost.PowerBack(); } catch { }
+            var idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) }; idle.Tick += (s, e) => { bool f = full; ThreadPool.QueueUserWorkItem(_ => { try { More.HoldSpeed(); Boost.Look(f); } catch { } }); }; idle.Start(); try { Boost.PowerBack(); } catch { }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; timer.Tick += (s, e) => { Tick(); timer.Interval = TimeSpan.FromMilliseconds(full ? 1000 : 200); }; timer.Start(); Tick();
             // Windows says so the moment another window comes to the front, so the Dock leaves and returns at once with a game. The second look is for games that grow to full size a little later.
             front = (h, ev, w, o, c, th, tm) => { if (ev == 0xB) { KeepBelow(w); return; } Tick(); timer.Interval = TimeSpan.FromMilliseconds(200); }; hooks.Add(Native.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0)); hooks.Add(Native.SetWinEventHook(0xB, 0xB, IntPtr.Zero, front, 0, 0, 0)); // 0xB: you let go of a window you moved
@@ -543,7 +543,7 @@ namespace Remixer
         DockItem Trash()
         {
             if (trash != null) return trash;
-            var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M4,6 H20 M9,6 V4 H15 V6 M6,6 L7,20 H17 L18,6 M10,10 V16 M14,10 V16"), Stroke = Brushes.DimGray, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M4,6 H20 M9,6 V4 H15 V6 M6,6 L7,20 H17 L18,6 M10,10 V16 M14,10 V16"), Width = 17.6, Height = 17.6, Stretch = Stretch.Uniform, Stroke = Brushes.DimGray, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             return trash = Make(new DockItem { Name = "Recycle Bin", Pinned = true, Click = () => Core.Open("explorer.exe", "shell:RecycleBinFolder") }, null, Tile("#FFFFFF", "#D9DDE6", p));
         }
 
