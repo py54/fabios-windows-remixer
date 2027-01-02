@@ -72,7 +72,7 @@ namespace Remixer
                 foreach (var p in all)
                 {
                     bool keep = p.Name == front || loud.Contains(p.Name); if (keep && calm.Remove(p.Pid)) Calm(p.Pid, false); // music and voice chat stay at full speed
-                    if (keep || p.Session != mine || calm.Contains(p.Pid) || left.Contains(p.Pid) || IsGame(games, p.Name)) continue;
+                    if (keep || p.Session != mine || calm.Contains(p.Pid) || left.Contains(p.Pid) || IsGame(games, p.Name) && !p.Name.StartsWith("RobloxStudio", StringComparison.OrdinalIgnoreCase)) continue; // Studio behind a game is a background app
                     var path = Native.PathOf(p.Pid); if (path != null && path != Core.ExePath && !path.StartsWith(win, StringComparison.OrdinalIgnoreCase) && Calm(p.Pid, true)) calm.Add(p.Pid); else left.Add(p.Pid);
                 }
             }
